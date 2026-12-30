@@ -562,6 +562,23 @@
       render();
     }
 
+    function renderActiveModule(user) {
+      switch (state.activeTab) {
+        case 'perfil': return renderPerfil(user);
+        case 'nomina': return renderNomina();
+        case 'asistencia': return renderAsistencia(user);
+        case 'checklist': return renderChecklist(user);
+        case 'inventario': return renderInventario(user);
+        case 'pedidos': return renderPedidos();
+        case 'cajero': return renderCajero(user);
+        case 'facturas': return renderFacturas(user);
+        case 'contable': return renderContable();
+        case 'novedades': return renderNovedades(user);
+        case 'ajustes': return renderAjustes();
+        default: return renderNomina();
+      }
+    }
+
     // Registra la entrada al turno al iniciar sesión (sin hora fija: usa la hora real)
     function registerShiftEntry(emp) {
       if (emp.role === 'Admin') {
