@@ -11,9 +11,6 @@
   <style>
     * { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
     body { background-color: #F4F6F9; color: #1E293B; }
-    .navy-bg { background-color: #0F2557; }
-    .navy-text { color: #0F2557; }
-    .navy-border { border-color: #0F2557; }
     .day-box {
       width: 28px;
       height: 28px;
@@ -68,6 +65,7 @@
     // UTILIDADES Y FORMATEO
     // =========================================================================
     const STORAGE_KEY = 'controlops_state_v1';
+    let notice = null; // aviso temporal (no se guarda)
 
     const fmtCOP = (n) => {
       const val = Math.round(Number(n) || 0);
@@ -115,7 +113,7 @@
     }
 
     // =========================================================================
-    // ESTADO INICIAL Y DATOS DE PRUEBA REALISTAS (COP)
+    // ESTADO INICIAL
     // =========================================================================
     const INITIAL_STATE = {
       session: null,
@@ -167,23 +165,18 @@
           e6: { bonus: 0, discount: 0, transport: 0, prestaciones: 0, vacation: 0, loan: 0 }
         }
       },
-      attendance: [
-        { id: 'a1', empId: 'e1', date: todayStr(), checkIn: '08:02', checkOut: null, status: 'En turno', note: '' },
-        { id: 'a2', empId: 'e2', date: todayStr(), checkIn: '08:19', checkOut: null, status: 'Tarde', note: 'Llegó 19 min tarde' },
-        { id: 'a3', empId: 'e3', date: todayStr(), checkIn: '07:55', checkOut: null, status: 'En turno', note: '' },
-        { id: 'a4', empId: 'e5', date: todayStr(), checkIn: '08:00', checkOut: '16:05', status: 'Finalizado', note: '' }
-      ],
+      attendance: [],
       checklist: [
-        { id: 'c1', task: 'Abrir caja y verificar base de efectivo', jobTitle: 'Cajero', deadline: '08:30', done: true, doneBy: 'Sangie' },
+        { id: 'c1', task: 'Abrir caja y verificar base de efectivo', jobTitle: 'Cajero', deadline: '08:30', done: false, doneBy: null },
         { id: 'c2', task: 'Encender equipos de cocina y revisar gas', jobTitle: 'Cocina', deadline: '08:15', done: false, doneBy: null },
-        { id: 'c3', task: 'Revisar inventario mínimo de bodega', jobTitle: 'Encargado Bodega', deadline: '09:00', done: true, doneBy: 'Cristian' },
+        { id: 'c3', task: 'Revisar inventario mínimo de bodega', jobTitle: 'Encargado Bodega', deadline: '09:00', done: false, doneBy: null },
         { id: 'c4', task: 'Organizar mesas y estación de cubiertos', jobTitle: 'Mesero', deadline: '10:00', done: false, doneBy: null },
         { id: 'c5', task: 'Verificar transferencias bancarias de la mañana', jobTitle: 'Cajero', deadline: '12:00', done: false, doneBy: null }
       ],
       rotations: {
-        lastRoleAssignment: 'Cristian → Caja de respaldo',
-        lastCleaningIn: 'Fabian (Baños), Alex (Salón)',
-        lastCleaningOut: 'Andres (Cocina), Daniel (Pisos)'
+        lastRoleAssignment: 'Sin sorteo aún',
+        lastCleaningIn: '—',
+        lastCleaningOut: '—'
       },
       inventory: {
         tab: 'ventas',
@@ -206,16 +199,8 @@
         { id: 'o2', name: 'Pechuga de pollo (kg)', qty: 10, unit: 'kg', manual: false, order: true },
         { id: 'o3', name: 'Servilletas paquete x100', qty: 6, unit: 'paq', manual: true, order: true }
       ],
-      cashierCloses: [
-        {
-          id: 'cc1', date: '2026-12-29', posTotal: 2450000, cashPos: 1100000, cashCounted: 1085000,
-          transferPos: 850000, transferBank: 850000, cardPos: 500000, cardBank: 500000,
-          bills100k: 5, bills50k: 6,
-          expenses: [{ desc: 'Compra hielo', category: 'Insumos cocina', value: 15000, isSupplierInvoice: false, supplier: '' }],
-          by: 'Sangie'
-        }
-      ],
-      cashDraft: { pagos: [], denoms: {} },
+      cashierCloses: [],
+      cashDraft: { pagos: [], denoms: {}, ventas: {}, posTransf: '' },
       invoices: [
         { id: 'i1', date: todayStr(), supplier: 'Distribuidora Santander', value: 480000, paymentMethod: 'Ya pagada (Banco)', confirmed: false, hasPhoto: true, photoUrl: '' },
         { id: 'i2', date: todayStr(), supplier: 'Cárnicos del Oriente', value: 320000, paymentMethod: 'Pagada de caja', confirmed: true, hasPhoto: false, photoUrl: '' }
@@ -277,11 +262,7 @@
 
     function saveState() {
       try {
-        const toSave = {
-          ...state,
-          session: null,
-          sidebarOpen: false
-        };
+        const toSave = { ...state, session: null, sidebarOpen: false };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
       } catch (e) {
         console.warn('No se pudo guardar en localStorage:', e);
@@ -306,7 +287,7 @@
             adjustments: { ...INITIAL_STATE.payroll.adjustments, ...(parsed.payroll?.adjustments || {}) }
           },
           inventory: { ...INITIAL_STATE.inventory, ...(parsed.inventory || {}) },
-          cashDraft: parsed.cashDraft || { pagos: [], denoms: {} }
+          cashDraft: { pagos: [], denoms: {}, ventas: {}, posTransf: '', ...(parsed.cashDraft || {}) }
         };
         if (!Array.isArray(merged.employees) || merged.employees.length === 0) {
           merged.employees = INITIAL_STATE.employees;
@@ -412,6 +393,23 @@
     // =========================================================================
     // RENDERIZADO PRINCIPAL
     // =========================================================================
+    function noticeHtml() {
+      if (!notice) return '';
+      const colors = notice.type === 'success'
+        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+        : 'bg-sky-50 border-sky-300 text-sky-800';
+      return `
+        <div class="${colors} border-2 rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <span class="text-2xl">${notice.type === 'success' ? '🟢' : 'ℹ️'}</span>
+            <p class="text-sm font-semibold">${notice.msg}</p>
+          </div>
+          <button onclick="dismissNotice()" class="text-lg font-bold opacity-70 hover:opacity-100">×</button>
+        </div>`;
+    }
+
+    function dismissNotice() { notice = null; render(); }
+
     function render() {
       const app = document.getElementById('app');
       const user = getCurrentUser();
@@ -455,11 +453,9 @@
               }).join('')}
             </nav>
             <div class="p-4 border-t border-white/10">
-              <div class="flex items-center justify-between gap-2 mb-3">
-                <div class="min-w-0">
-                  <p class="text-sm font-semibold truncate">${user.name}</p>
-                  <p class="text-[11px] text-blue-200">${user.role} · ${user.jobTitle}</p>
-                </div>
+              <div class="mb-3 min-w-0">
+                <p class="text-sm font-semibold truncate">${user.name}</p>
+                <p class="text-[11px] text-blue-200">${user.role} · ${user.jobTitle}</p>
               </div>
               <button onclick="logout()" class="w-full py-2 rounded-xl bg-white/10 hover:bg-rose-500/80 text-xs font-semibold transition">Cerrar sesión</button>
             </div>
@@ -495,6 +491,7 @@
 
           <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-full overflow-x-hidden pb-24 lg:pb-8">
             <div class="max-w-[1400px] mx-auto space-y-5">
+              ${noticeHtml()}
               ${renderActiveModule(user)}
             </div>
           </main>
@@ -512,10 +509,10 @@
 
     function setTab(t) { state.activeTab = t; render(); }
     function toggleMobileMenu() { state.sidebarOpen = !state.sidebarOpen; render(); }
-    function logout() { state.session = null; render(); }
+    function logout() { state.session = null; notice = null; render(); }
 
     // =========================================================================
-    // 0. PANTALLA DE LOGIN (Nombre + PIN)
+    // 0. LOGIN (Nombre + PIN) — al entrar se registra la entrada al turno
     // =========================================================================
     function renderLogin() {
       return `
@@ -543,24 +540,6 @@
               <button type="submit" class="w-full py-3.5 rounded-xl bg-[#0F2557] hover:bg-blue-950 text-white font-semibold shadow-md transition">
                 Ingresar al sistema
               </button>
-
-              <div class="pt-4 border-t border-slate-100">
-                <p class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2 text-center">Accesos rápidos de prueba</p>
-                <div class="grid grid-cols-2 gap-2 text-xs">
-                  <button type="button" onclick="quickLogin('Admin','1234')" class="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left">
-                    <div class="font-bold text-[#0F2557]">Admin</div><div class="text-slate-500">PIN: 1234</div>
-                  </button>
-                  <button type="button" onclick="quickLogin('Sangie','1111')" class="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left">
-                    <div class="font-bold text-[#0F2557]">Sangie (Cajero)</div><div class="text-slate-500">PIN: 1111</div>
-                  </button>
-                  <button type="button" onclick="quickLogin('Cristian','3333')" class="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left">
-                    <div class="font-bold text-[#0F2557]">Cristian (Bodega)</div><div class="text-slate-500">PIN: 3333</div>
-                  </button>
-                  <button type="button" onclick="quickLogin('Fabian','2222')" class="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left">
-                    <div class="font-bold text-[#0F2557]">Fabian (Empleado)</div><div class="text-slate-500">PIN: 2222</div>
-                  </button>
-                </div>
-              </div>
             </form>
           </div>
         </div>
@@ -578,39 +557,30 @@
       }
       state.session = { userId: found.id };
       state.activeTab = ROLE_TABS[found.role][0];
+      registerShiftEntry(found);
       showToast(`Bienvenido/a, ${found.name} (${found.role})`, 'success');
       render();
     }
 
-    function quickLogin(name, pin) {
-      const found = state.employees.find(u => u.name === name && u.pin === pin);
-      if (found) {
-        state.session = { userId: found.id };
-        state.activeTab = ROLE_TABS[found.role][0];
-        showToast(`Bienvenido/a, ${found.name}`, 'success');
-        render();
+    // Registra la entrada al turno al iniciar sesión (sin hora fija: usa la hora real)
+    function registerShiftEntry(emp) {
+      if (emp.role === 'Admin') {
+        notice = null;
+        return;
       }
-    }
-
-    function renderActiveModule(user) {
-      switch (state.activeTab) {
-        case 'perfil': return renderPerfil(user);
-        case 'nomina': return renderNomina();
-        case 'asistencia': return renderAsistencia(user);
-        case 'checklist': return renderChecklist(user);
-        case 'inventario': return renderInventario(user);
-        case 'pedidos': return renderPedidos();
-        case 'cajero': return renderCajero(user);
-        case 'facturas': return renderFacturas(user);
-        case 'contable': return renderContable();
-        case 'novedades': return renderNovedades(user);
-        case 'ajustes': return renderAjustes();
-        default: return renderNomina();
+      const open = state.attendance.find(a => a.empId === emp.id && a.date === todayStr() && !a.checkOut);
+      if (open) {
+        notice = { type: 'info', msg: `Ya tienes el turno abierto desde las ${open.checkIn}.` };
+      } else {
+        const hora = nowTimeStr();
+        state.attendance.push({ id: uid(), empId: emp.id, date: todayStr(), checkIn: hora, checkOut: null, status: 'En turno', note: '' });
+        notice = { type: 'success', msg: `Acabas de entrar al turno, ${emp.name}. Hora de entrada: ${hora}.` };
       }
+      saveState();
     }
 
     // =========================================================================
-    // MÓDULO: PERFIL DEL EMPLEADO (con avisos)
+    // MÓDULO: PERFIL DEL EMPLEADO
     // =========================================================================
     function renderPerfil(user) {
       const overdue = getOverdueChecklists(user);
@@ -917,9 +887,15 @@
     // =========================================================================
     // 2. CONTROL DE ASISTENCIA
     // =========================================================================
+    function canCloseShifts(user) {
+      return user.role === 'Admin' || user.role === 'Cajero';
+    }
+
     function renderAsistencia(user) {
       const myRecord = state.attendance.find(a => a.empId === user.id && a.date === todayStr() && !a.checkOut);
-      const presentIds = new Set(state.attendance.filter(a => a.date === todayStr()).map(a => a.empId));
+      const todays = state.attendance.filter(a => a.date === todayStr());
+      const openCount = todays.filter(a => !a.checkOut).length;
+      const presentIds = new Set(todays.map(a => a.empId));
       const notMarked = state.employees.filter(e => e.role !== 'Admin' && !presentIds.has(e.id));
 
       return `
@@ -927,47 +903,54 @@
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 class="text-2xl font-bold text-slate-900">Control de Asistencia</h2>
-              <p class="text-sm text-slate-500">Registro en tiempo real de entradas, salidas y novedades de turno</p>
+              <p class="text-sm text-slate-500">Cada persona entra al turno al iniciar sesión. Las horas son las reales, así que cada quien puede entrar más temprano o más tarde.</p>
             </div>
-            <button onclick="markAttendance('${user.id}')" class="px-6 py-3 rounded-2xl text-white font-bold shadow-md transition ${myRecord ? 'bg-rose-600 hover:bg-rose-700' : 'bg-[#0F2557] hover:bg-blue-950'}">
-              ${myRecord ? '⏹️ Marcar SALIDA ahora' : '▶️ Marcar ENTRADA ahora'}
-            </button>
+            <div class="flex flex-wrap gap-2">
+              ${user.role !== 'Admin' ? `
+                <button onclick="markAttendance('${user.id}')" class="px-5 py-3 rounded-2xl text-white font-bold shadow-md transition ${myRecord ? 'bg-rose-600 hover:bg-rose-700' : 'bg-[#0F2557] hover:bg-blue-950'}">
+                  ${myRecord ? '⏹️ Cerrar mi turno' : '▶️ Abrir mi turno'}
+                </button>` : ''}
+              ${canCloseShifts(user) ? `
+                <button onclick="closeAllShifts(${user.role === 'Admin'})" class="px-5 py-3 rounded-2xl bg-slate-800 hover:bg-slate-900 text-white font-bold shadow-md transition ${openCount === 0 ? 'opacity-50' : ''}">
+                  🔒 Se acabó el turno (cerrar a todos)
+                </button>` : ''}
+            </div>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div class="bg-white rounded-2xl border p-4">
               <div class="text-xs text-slate-500 font-semibold uppercase">En turno ahora</div>
-              <div class="text-3xl font-extrabold text-emerald-600 mt-1">${state.attendance.filter(a => a.date===todayStr() && !a.checkOut).length}</div>
+              <div class="text-3xl font-extrabold text-emerald-600 mt-1">${openCount}</div>
             </div>
             <div class="bg-white rounded-2xl border p-4">
               <div class="text-xs text-slate-500 font-semibold uppercase">Ya finalizaron</div>
-              <div class="text-3xl font-extrabold text-[#0F2557] mt-1">${state.attendance.filter(a => a.date===todayStr() && a.checkOut).length}</div>
+              <div class="text-3xl font-extrabold text-[#0F2557] mt-1">${todays.filter(a => a.checkOut).length}</div>
             </div>
             <div class="bg-white rounded-2xl border p-4">
-              <div class="text-xs text-slate-500 font-semibold uppercase">Sin marcar hoy</div>
+              <div class="text-xs text-slate-500 font-semibold uppercase">Sin turno hoy</div>
               <div class="text-3xl font-extrabold text-rose-600 mt-1">${notMarked.length}</div>
             </div>
           </div>
 
           <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div class="px-5 py-3.5 border-b font-bold text-sm text-slate-800">Registros de hoy (${todayStr()})</div>
+            <div class="px-5 py-3.5 border-b font-bold text-sm text-slate-800">Turnos de hoy (${todayStr()})</div>
             <div class="overflow-x-auto">
               <table class="w-full text-sm text-left">
                 <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
                   <tr>
-                    <th class="px-5 py-3">Empleado</th><th class="px-4 py-3">Entrada</th><th class="px-4 py-3">Salida</th><th class="px-4 py-3">Estado</th><th class="px-4 py-3">Novedad</th>
+                    <th class="px-5 py-3">Empleado</th><th class="px-4 py-3">Entrada</th><th class="px-4 py-3">Salida</th><th class="px-4 py-3">Estado</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y">
-                  ${state.attendance.filter(a => a.date === todayStr()).map(a => {
+                  ${todays.length === 0 ? `<tr><td colspan="4" class="px-5 py-4 text-slate-400 text-xs">Nadie ha iniciado turno hoy.</td></tr>` : ''}
+                  ${todays.map(a => {
                     const emp = state.employees.find(e => e.id === a.empId);
                     return `
                       <tr>
                         <td class="px-5 py-3 font-semibold">${emp?.name || '—'}</td>
                         <td class="px-4 py-3">${a.checkIn}</td>
                         <td class="px-4 py-3">${a.checkOut || '—'}</td>
-                        <td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${a.status==='Tarde'?'bg-amber-100 text-amber-800':a.status==='En turno'?'bg-emerald-100 text-emerald-800':'bg-slate-100 text-slate-700'}">${a.status}</span></td>
-                        <td class="px-4 py-3 text-slate-500 text-xs">${a.note || 'Sin novedad'}</td>
+                        <td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${a.checkOut ? 'bg-slate-100 text-slate-700' : 'bg-emerald-100 text-emerald-800'}">${a.checkOut ? 'Finalizado' : 'En turno'}</span></td>
                       </tr>`;
                   }).join('')}
                 </tbody>
@@ -977,7 +960,7 @@
 
           ${notMarked.length > 0 ? `
             <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4">
-              <div class="text-xs font-bold text-amber-800 uppercase mb-1">Aún no han marcado hoy:</div>
+              <div class="text-xs font-bold text-amber-800 uppercase mb-1">Aún no han iniciado turno hoy:</div>
               <div class="flex flex-wrap gap-2">${notMarked.map(e => `<span class="px-3 py-1 bg-white border border-amber-200 rounded-full text-xs font-semibold text-amber-900">${e.name}</span>`).join('')}</div>
             </div>
           ` : ''}
@@ -985,17 +968,40 @@
       `;
     }
 
+    // Cerrar el turno propio
     function markAttendance(empId) {
       const open = state.attendance.find(a => a.empId === empId && a.date === todayStr() && !a.checkOut);
       if (open) {
         open.checkOut = nowTimeStr();
         open.status = 'Finalizado';
-        showToast('Salida registrada correctamente', 'info');
+        showToast('Turno cerrado correctamente', 'info');
       } else {
+        const emp = state.employees.find(e => e.id === empId);
         state.attendance.push({ id: uid(), empId, date: todayStr(), checkIn: nowTimeStr(), checkOut: null, status: 'En turno', note: '' });
-        showToast('Entrada registrada correctamente', 'success');
+        showToast('Turno abierto correctamente', 'success');
+        if (emp) notice = { type: 'success', msg: `Acabas de entrar al turno, ${emp.name}. Hora de entrada: ${nowTimeStr()}.` };
       }
       saveState();
+      render();
+    }
+
+    // Cerrar el turno de todos (lo puede hacer el Admin o el Cajero)
+    function closeAllShifts(isAdmin) {
+      const hora = nowTimeStr();
+      let count = 0;
+      state.attendance.forEach(a => {
+        if (a.date === todayStr() && !a.checkOut) {
+          a.checkOut = hora;
+          a.status = 'Finalizado';
+          count++;
+        }
+      });
+      saveState();
+      if (count === 0) {
+        showToast('No hay turnos abiertos para cerrar.', 'info');
+      } else {
+        showToast(`Turno terminado para ${count} persona(s) a las ${hora}.`, 'success');
+      }
       render();
     }
 
@@ -1010,17 +1016,18 @@
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 class="text-2xl font-bold text-slate-900">Checklist y Rotaciones</h2>
-              <p class="text-sm text-slate-500">Actividades por cargo con alertas automáticas y sorteo equitativo de aseos</p>
+              <p class="text-sm text-slate-500">Actividades por cargo con hora límite y alertas automáticas</p>
             </div>
             ${user.role === 'Admin' ? `
-              <button onclick="runRandomRotation()" class="px-4 py-2.5 rounded-xl bg-[#0F2557] text-white text-sm font-semibold shadow-sm">
-                🎲 Sortear Cargos y Aseos
-              </button>` : ''}
+              <div class="flex flex-wrap gap-2">
+                <button onclick="openNewTaskModal()" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold shadow-sm">+ Nueva actividad</button>
+                <button onclick="runRandomRotation()" class="px-4 py-2.5 rounded-xl bg-[#0F2557] text-white text-sm font-semibold shadow-sm">🎲 Sortear Cargos y Aseos</button>
+              </div>` : ''}
           </div>
 
           ${overdue.length > 0 ? `
             <div class="bg-rose-50 border border-rose-300 rounded-2xl p-4 text-sm text-rose-800 font-medium">
-              🚨 <strong>${overdue.length} actividad(es) vencida(s)</strong> sin marcar. Se notifica al administrador y al perfil del empleado.
+              🚨 <strong>${overdue.length} actividad(es) vencida(s)</strong> sin marcar.
             </div>
           ` : ''}
 
@@ -1040,21 +1047,25 @@
           </div>
 
           <div class="bg-white rounded-2xl border divide-y">
+            ${list.length === 0 ? `<p class="p-4 text-sm text-slate-400">No hay actividades registradas. El administrador puede agregarlas con "+ Nueva actividad".</p>` : ''}
             ${list.map(c => {
               const late = !c.done && c.deadline < nowTimeStr();
               return `
-                <label class="flex items-center justify-between gap-4 p-4 hover:bg-slate-50 cursor-pointer">
-                  <div class="flex items-start gap-3">
+                <div class="flex items-center justify-between gap-4 p-4">
+                  <label class="flex items-start gap-3 cursor-pointer flex-1">
                     <input type="checkbox" ${c.done ? 'checked' : ''} onchange="toggleChecklist('${c.id}')" class="mt-1 w-5 h-5 accent-[#0F2557]" />
                     <div>
                       <div class="font-semibold text-sm ${c.done ? 'line-through text-slate-400' : 'text-slate-900'}">${c.task}</div>
                       <div class="text-xs text-slate-500 mt-0.5">${c.jobTitle} · Hora límite: <strong>${c.deadline}</strong> ${c.done ? `· Hecho por ${c.doneBy}` : ''}</div>
                     </div>
+                  </label>
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${c.done ? 'bg-emerald-100 text-emerald-700' : late ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}">
+                      ${c.done ? 'Completada' : late ? 'Vencida' : 'Pendiente'}
+                    </span>
+                    ${user.role === 'Admin' ? `<button onclick="deleteTask('${c.id}')" class="text-rose-600 text-xs font-bold">Quitar</button>` : ''}
                   </div>
-                  <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${c.done ? 'bg-emerald-100 text-emerald-700' : late ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}">
-                    ${c.done ? 'Completada' : late ? 'Vencida' : 'Pendiente'}
-                  </span>
-                </label>`;
+                </div>`;
             }).join('')}
           </div>
         </div>
@@ -1070,6 +1081,63 @@
         saveState();
         render();
       }
+    }
+
+    // Crear actividad por cargo (Admin)
+    function openNewTaskModal() {
+      const jobs = state.settings.jobTitles || [];
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex justify-between items-center border-b pb-3">
+            <h3 class="font-bold text-lg text-[#0F2557]">Nueva actividad del checklist</h3>
+            <button onclick="closeModal()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <div class="space-y-3 text-sm">
+            <div>
+              <label class="block text-xs font-semibold text-slate-500 mb-1">Actividad</label>
+              <input id="nt-task" type="text" placeholder="Ej: Limpiar campana de cocina" class="w-full border rounded-xl p-2.5" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Cargo que la cumple</label>
+                <select id="nt-job" class="w-full border rounded-xl p-2.5">
+                  ${jobs.map(j => `<option value="${j.name}">${j.name}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Hora límite</label>
+                <input id="nt-deadline" type="time" value="08:00" class="w-full border rounded-xl p-2.5" />
+              </div>
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button onclick="closeModal()" class="px-4 py-2 rounded-xl border text-sm">Cancelar</button>
+            <button onclick="saveNewTask()" class="px-5 py-2 rounded-xl bg-[#0F2557] text-white text-sm font-semibold">Guardar actividad</button>
+          </div>
+        </div>
+      `);
+    }
+
+    function saveNewTask() {
+      const task = document.getElementById('nt-task').value.trim();
+      const jobTitle = document.getElementById('nt-job').value;
+      const deadline = document.getElementById('nt-deadline').value;
+      if (!task || !deadline) {
+        showToast('Escribe la actividad y la hora límite.', 'error');
+        return;
+      }
+      state.checklist.push({ id: uid(), task, jobTitle, deadline, done: false, doneBy: null });
+      saveState();
+      closeModal();
+      showToast('Actividad agregada al checklist', 'success');
+      render();
+    }
+
+    function deleteTask(id) {
+      state.checklist = state.checklist.filter(c => c.id !== id);
+      saveState();
+      showToast('Actividad quitada', 'info');
+      render();
     }
 
     function runRandomRotation() {
@@ -1248,7 +1316,7 @@
     }
 
     // =========================================================================
-    // 6. CAJERO (CIERRE DE CAJA: PAGOS ELECTRÓNICOS + CONTEO DE EFECTIVO)
+    // 6. CAJERO (CIERRE DE CAJA)
     // =========================================================================
     const DENOMS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50];
     const PAGO_TIPOS = ['Transferencia Banco', 'Transferencia POS', 'Datáfono'];
@@ -1265,6 +1333,15 @@
         datafono: sumTipo('Datáfono'),
         efectivo
       };
+    }
+
+    function ventaQty(p) {
+      const d = state.cashDraft.ventas || {};
+      return d[p.id] !== undefined ? Number(d[p.id]) : Number(p.soldToday) || 0;
+    }
+
+    function totalUnits() {
+      return state.inventory.products.reduce((s, p) => s + ventaQty(p), 0);
     }
 
     function addPago() {
@@ -1295,10 +1372,28 @@
       if (tot) tot.textContent = fmtCOP(draftTotals().efectivo);
     }
 
+    function setPosTransf(val) {
+      state.cashDraft.posTransf = val;
+      saveState();
+      const t = draftTotals();
+      const dif = document.getElementById('cc-dif-transf');
+      if (dif) dif.textContent = fmtCOP((Number(val) || 0) - (t.tbk + t.tpos));
+    }
+
+    function setVenta(id, val) {
+      if (!state.cashDraft.ventas) state.cashDraft.ventas = {};
+      state.cashDraft.ventas[id] = Number(val) || 0;
+      saveState();
+      const tot = document.getElementById('cc-units-total');
+      if (tot) tot.textContent = totalUnits() + ' und';
+    }
+
     function renderCajero(user) {
       const accumCash = state.cashierCloses.reduce((s, c) => s + c.cashCounted, 0);
       const d = state.cashDraft;
       const t = draftTotals();
+      const posTransfVal = d.posTransf || '';
+      const difTransf = (Number(posTransfVal) || 0) - (t.tbk + t.tpos);
 
       const pagosHtml = d.pagos.length
         ? d.pagos.map((p, i) => `
@@ -1323,6 +1418,14 @@
           <span id="den-sub-${v}" class="text-xs text-slate-500 ml-auto">${fmtCOP(v * (d.denoms[v] || 0))}</span>
         </div>`).join('');
 
+      const productosHtml = state.inventory.products.map(p => `
+        <div class="flex items-center justify-between gap-3 py-2">
+          <span class="text-sm font-semibold">${p.name}</span>
+          <input type="number" min="0" value="${ventaQty(p)}"
+            oninput="setVenta('${p.id}', this.value)"
+            class="w-24 border rounded-lg px-2 py-1 text-sm text-center" />
+        </div>`).join('');
+
       return `
         <div class="space-y-5">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1335,9 +1438,13 @@
           <form onsubmit="saveCashierClose(event)" onkeydown="if(event.key==='Enter' && event.target.tagName!=='BUTTON'){event.preventDefault()}" class="bg-white rounded-2xl border p-5 space-y-6">
             <h3 class="font-bold text-[#0F2557]">Registrar cierre de hoy (${todayStr()})</h3>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
               <div><label class="text-xs font-semibold text-slate-500">Venta Total POS</label><input id="cc-pos" type="number" required class="w-full border rounded-xl p-2.5 mt-1" /></div>
               <div><label class="text-xs font-semibold text-slate-500">Efectivo según POS</label><input id="cc-cpos" type="number" required class="w-full border rounded-xl p-2.5 mt-1" /></div>
+              <div>
+                <label class="text-xs font-semibold text-slate-500">Transferencias según POS</label>
+                <input id="cc-tpos-pos" type="number" value="${posTransfVal}" oninput="setPosTransf(this.value)" class="w-full border rounded-xl p-2.5 mt-1" />
+              </div>
             </div>
 
             <div class="space-y-3 border-t pt-5">
@@ -1356,6 +1463,9 @@
                 <div class="bg-slate-50 rounded-xl p-2.5">Transferencias POS: <strong>${fmtCOP(t.tpos)}</strong></div>
                 <div class="bg-slate-50 rounded-xl p-2.5">Datáfono: <strong>${fmtCOP(t.datafono)}</strong></div>
               </div>
+              <div class="text-xs bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                Diferencia transferencias (según POS − registradas): <strong id="cc-dif-transf" class="text-amber-800">${fmtCOP(difTransf)}</strong>
+              </div>
             </div>
 
             <div class="space-y-3 border-t pt-5">
@@ -1368,6 +1478,14 @@
               </div>
             </div>
 
+            <div class="space-y-3 border-t pt-5">
+              <div class="flex justify-between items-center">
+                <h4 class="font-bold text-sm text-slate-800">Productos vendidos en el día (desde el cierre anterior)</h4>
+                <span class="text-sm">Total unidades: <strong id="cc-units-total" class="text-[#0F2557]">${totalUnits()} und</strong></span>
+              </div>
+              <div class="divide-y border rounded-xl px-3">${productosHtml}</div>
+            </div>
+
             <div class="flex justify-end">
               <button type="submit" class="px-5 py-2.5 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar Cierre de Caja</button>
             </div>
@@ -1376,19 +1494,24 @@
           <div class="bg-white rounded-2xl border overflow-hidden">
             <div class="px-5 py-3 border-b font-bold text-sm">Historial reciente</div>
             <div class="divide-y">
+              ${state.cashierCloses.length === 0 ? '<p class="p-4 text-xs text-slate-400">Aún no hay cierres guardados.</p>' : ''}
               ${state.cashierCloses.map(c => {
                 const diffCash = c.cashCounted - c.cashPos;
+                const difT = (c.transferPosSegunPos || 0) - ((c.transferBank || 0) + (c.transferPos || 0));
                 return `
                   <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
                     <div>
                       <div class="font-bold">${c.date} — ${c.by}</div>
                       <div class="text-xs text-slate-500">
-                        Venta POS: ${fmtCOP(c.posTotal)} · Transf. Banco: ${fmtCOP(c.transferBank)} · Transf. POS: ${fmtCOP(c.transferPos)} · Datáfono: ${fmtCOP(c.cardPos)} · Efectivo contado: ${fmtCOP(c.cashCounted)}
+                        Venta POS: ${fmtCOP(c.posTotal)} · Transf. Banco: ${fmtCOP(c.transferBank)} · Transf. POS: ${fmtCOP(c.transferPos)} · Datáfono: ${fmtCOP(c.cardPos)} · Efectivo contado: ${fmtCOP(c.cashCounted)} · Unidades vendidas: ${c.unidadesVendidas || 0}
                       </div>
                     </div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <span class="px-2.5 py-1 rounded-full text-xs font-bold ${diffCash === 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
                         Dif. Efectivo: ${fmtCOP(diffCash)}
+                      </span>
+                      <span class="px-2.5 py-1 rounded-full text-xs font-bold ${difT === 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">
+                        Dif. Transf.: ${fmtCOP(difT)}
                       </span>
                     </div>
                   </div>`;
@@ -1412,6 +1535,12 @@
       const posTotal = Number(document.getElementById('cc-pos').value) || 0;
       const cashPos = Number(document.getElementById('cc-cpos').value) || 0;
       const cashCounted = t.efectivo;
+      const transferPosSegunPos = Number(d.posTransf) || 0;
+      const productosVendidos = state.inventory.products.map(p => ({ id: p.id, name: p.name, qty: ventaQty(p) }));
+      const unidadesVendidas = productosVendidos.reduce((s, p) => s + p.qty, 0);
+
+      // Actualiza el "vendido hoy" del inventario con lo que contó el cajero
+      state.inventory.products.forEach(p => { p.soldToday = ventaQty(p); });
 
       state.cashierCloses.unshift({
         id: uid(),
@@ -1419,6 +1548,7 @@
         posTotal,
         cashPos,
         cashCounted,
+        transferPosSegunPos,
         transferPos: t.tpos,
         transferBank: t.tbk,
         cardPos: t.datafono,
@@ -1427,11 +1557,13 @@
         bills50k: Number(d.denoms[50000]) || 0,
         denominations: { ...d.denoms },
         pagos: d.pagos.map(p => ({ ...p })),
+        productosVendidos,
+        unidadesVendidas,
         expenses: [],
         by: getCurrentUser().name
       });
 
-      state.cashDraft = { pagos: [], denoms: {} };
+      state.cashDraft = { pagos: [], denoms: {}, ventas: {}, posTransf: '' };
       saveState();
 
       if (cashCounted !== cashPos) {
@@ -1592,11 +1724,12 @@
     // 10. AJUSTES
     // =========================================================================
     function renderAjustes() {
+      const jobs = state.settings.jobTitles || [];
       return `
         <div class="space-y-5">
           <div>
             <h2 class="text-2xl font-bold text-slate-900">Ajustes</h2>
-            <p class="text-sm text-slate-500">Configuración general, empleados, PINs, categorías y conexión Firebase</p>
+            <p class="text-sm text-slate-500">Configuración general, empleados, cargos, actividades del checklist y conexión Firebase</p>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="bg-white rounded-2xl border p-5 space-y-3">
@@ -1634,6 +1767,32 @@
             </div>
 
             <div class="bg-white rounded-2xl border p-5 space-y-3 md:col-span-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-bold text-[#0F2557]">📋 Cargos y actividades por cargo (checklist)</h3>
+                <button type="button" onclick="openNewTaskModal()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">+ Nueva actividad</button>
+              </div>
+              <div class="flex gap-2">
+                <input id="new-job-name" type="text" placeholder="Nombre de nuevo cargo (ej: Domiciliario)" class="flex-1 border rounded-xl p-2 text-sm" />
+                <button type="button" onclick="addJob()" class="px-3 py-2 rounded-xl bg-[#0F2557] text-white text-xs font-semibold">+ Agregar cargo</button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                ${jobs.map(j => {
+                  const tasks = state.checklist.filter(c => c.jobTitle === j.name);
+                  return `
+                    <div class="border rounded-xl p-3 bg-slate-50">
+                      <div class="font-bold text-sm text-[#0F2557] mb-1">${j.name}</div>
+                      ${tasks.length === 0 ? '<p class="text-xs text-slate-400">Sin actividades</p>' : ''}
+                      ${tasks.map(t => `
+                        <div class="flex justify-between items-center gap-2 py-1 text-xs">
+                          <span>${t.task} <span class="text-slate-500">(hasta ${t.deadline})</span></span>
+                          <button type="button" onclick="deleteTask('${t.id}')" class="text-rose-600 font-bold">Quitar</button>
+                        </div>`).join('')}
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border p-5 space-y-3 md:col-span-2">
               <h3 class="font-bold text-[#0F2557]">🔥 Conexión Firebase Firestore / Respaldo JSON</h3>
               <p class="text-xs text-slate-500">Pega aquí tu objeto <code>firebaseConfig</code> cuando quieras sincronizar en la nube. Mientras tanto, la app guarda cambios en el navegador y exporta respaldo JSON.</p>
               <textarea id="firebase-config-input" rows="3" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}' class="w-full border rounded-xl p-3 text-xs font-mono">${state.firebaseConfigText}</textarea>
@@ -1649,6 +1808,22 @@
           </div>
         </div>
       `;
+    }
+
+    function addJob() {
+      const name = document.getElementById('new-job-name').value.trim();
+      if (!name) {
+        showToast('Escribe el nombre del cargo.', 'error');
+        return;
+      }
+      if (state.settings.jobTitles.some(j => j.name.toLowerCase() === name.toLowerCase())) {
+        showToast('Ese cargo ya existe.', 'error');
+        return;
+      }
+      state.settings.jobTitles.push({ name, doesCleaning: false, rotatable: false });
+      saveState();
+      showToast(`Cargo "${name}" agregado`, 'success');
+      render();
     }
 
     function openEmployeeModal(empId = null) {
@@ -1806,7 +1981,7 @@
             settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) },
             payroll: { ...INITIAL_STATE.payroll, ...(parsed.payroll || {}) },
             inventory: { ...INITIAL_STATE.inventory, ...(parsed.inventory || {}) },
-            cashDraft: parsed.cashDraft || { pagos: [], denoms: {} }
+            cashDraft: { pagos: [], denoms: {}, ventas: {}, posTransf: '', ...(parsed.cashDraft || {}) }
           };
           saveState();
           showToast('Respaldo JSON importado.', 'success');
