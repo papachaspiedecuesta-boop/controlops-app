@@ -14,7 +14,6 @@
     .navy-bg { background-color: #0F2557; }
     .navy-text { color: #0F2557; }
     .navy-border { border-color: #0F2557; }
-    /* Estilo exacto para los cuadraditos de días de Nómina */
     .day-box {
       width: 28px;
       height: 28px;
@@ -48,7 +47,6 @@
       border: 1.5px solid #FFFFFF;
       border-radius: 9999px;
     }
-    /* Scrollbars suaves */
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #F1F5F9; }
     ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
@@ -61,13 +59,8 @@
 </head>
 <body class="min-h-screen antialiased">
 
-  <!-- Contenedor principal -->
   <div id="app"></div>
-
-  <!-- Contenedor para notificaciones Toast (reemplaza alert()) -->
   <div id="toast-container" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"></div>
-
-  <!-- Contenedor para Modales -->
   <div id="modal-container"></div>
 
   <script>
@@ -125,7 +118,7 @@
     // ESTADO INICIAL Y DATOS DE PRUEBA REALISTAS (COP)
     // =========================================================================
     const INITIAL_STATE = {
-      session: null, // { userId }
+      session: null,
       activeTab: 'nomina',
       sidebarOpen: false,
       firebaseConfigText: '',
@@ -222,6 +215,7 @@
           by: 'Sangie'
         }
       ],
+      cashDraft: { pagos: [], denoms: {} },
       invoices: [
         { id: 'i1', date: todayStr(), supplier: 'Distribuidora Santander', value: 480000, paymentMethod: 'Ya pagada (Banco)', confirmed: false, hasPhoto: true, photoUrl: '' },
         { id: 'i2', date: todayStr(), supplier: 'Cárnicos del Oriente', value: 320000, paymentMethod: 'Pagada de caja', confirmed: true, hasPhoto: false, photoUrl: '' }
@@ -311,7 +305,8 @@
             records: { ...INITIAL_STATE.payroll.records, ...(parsed.payroll?.records || {}) },
             adjustments: { ...INITIAL_STATE.payroll.adjustments, ...(parsed.payroll?.adjustments || {}) }
           },
-          inventory: { ...INITIAL_STATE.inventory, ...(parsed.inventory || {}) }
+          inventory: { ...INITIAL_STATE.inventory, ...(parsed.inventory || {}) },
+          cashDraft: parsed.cashDraft || { pagos: [], denoms: {} }
         };
         if (!Array.isArray(merged.employees) || merged.employees.length === 0) {
           merged.employees = INITIAL_STATE.employees;
@@ -433,7 +428,6 @@
 
       app.innerHTML = `
         <div class="min-h-screen flex flex-col lg:flex-row">
-          <!-- Sidebar Escritorio -->
           <aside class="hidden lg:flex lg:flex-col lg:w-64 bg-[#0F2557] text-white min-h-screen sticky top-0 h-screen no-print">
             <div class="p-5 border-b border-white/10">
               <div class="flex items-center gap-3">
@@ -471,7 +465,6 @@
             </div>
           </aside>
 
-          <!-- Header Móvil -->
           <header class="lg:hidden sticky top-0 z-30 bg-[#0F2557] text-white px-4 py-3 flex items-center justify-between shadow-md no-print">
             <div class="flex items-center gap-2.5">
               <button onclick="toggleMobileMenu()" class="p-1.5 rounded-lg bg-white/10">☰</button>
@@ -483,7 +476,6 @@
             <button onclick="logout()" class="text-xs bg-white/10 px-2.5 py-1.5 rounded-lg font-medium">Salir</button>
           </header>
 
-          <!-- Menú desplegable Móvil -->
           ${state.sidebarOpen ? `
             <div class="lg:hidden fixed inset-0 z-40 bg-slate-900/50" onclick="toggleMobileMenu()">
               <div class="w-64 bg-[#0F2557] text-white h-full p-4 flex flex-col" onclick="event.stopPropagation()">
@@ -501,14 +493,12 @@
             </div>
           ` : ''}
 
-          <!-- Contenido Principal -->
           <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-full overflow-x-hidden pb-24 lg:pb-8">
             <div class="max-w-[1400px] mx-auto space-y-5">
               ${renderActiveModule(user)}
             </div>
           </main>
 
-          <!-- Barra inferior móvil (accesos rápidos) -->
           <nav class="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 flex justify-around py-2 px-1 z-30 no-print shadow-[0_-2px_10px_rgba(0,0,0,0.05)]">
             ${allowedTabs.slice(0, 5).map(t => `
               <button onclick="setTab('${t}')" class="flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg ${state.activeTab === t ? 'text-[#0F2557] font-bold' : 'text-slate-400'}">
@@ -666,7 +656,7 @@
     }
 
     // =========================================================================
-    // 1. NÓMINA (DISEÑO EXACTO A LA FOTO DE REFERENCIA)
+    // 1. NÓMINA
     // =========================================================================
     function renderNomina() {
       const monthNames = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
@@ -1258,10 +1248,81 @@
     }
 
     // =========================================================================
-    // 6. CAJERO (CIERRE DE CAJA DETALLADO)
+    // 6. CAJERO (CIERRE DE CAJA: PAGOS ELECTRÓNICOS + CONTEO DE EFECTIVO)
     // =========================================================================
+    const DENOMS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50];
+    const PAGO_TIPOS = ['Transferencia Banco', 'Transferencia POS', 'Datáfono'];
+
+    function draftTotals() {
+      const d = state.cashDraft;
+      const sumTipo = (tipo) => d.pagos
+        .filter(p => p.tipo === tipo)
+        .reduce((s, p) => s + Number(p.valor || 0), 0);
+      const efectivo = DENOMS.reduce((s, v) => s + v * (Number(d.denoms[v]) || 0), 0);
+      return {
+        tbk: sumTipo('Transferencia Banco'),
+        tpos: sumTipo('Transferencia POS'),
+        datafono: sumTipo('Datáfono'),
+        efectivo
+      };
+    }
+
+    function addPago() {
+      const tipo = document.getElementById('pg-tipo').value;
+      const valor = Number(document.getElementById('pg-valor').value);
+      const ref = document.getElementById('pg-ref').value.trim();
+      if (!valor || valor <= 0) {
+        showToast('Ingresa un valor válido para el pago', 'error');
+        return;
+      }
+      state.cashDraft.pagos.push({ id: uid(), tipo, valor, ref });
+      saveState();
+      render();
+    }
+
+    function delPago(index) {
+      state.cashDraft.pagos.splice(index, 1);
+      saveState();
+      render();
+    }
+
+    function setDenom(v, val) {
+      state.cashDraft.denoms[v] = Number(val) || 0;
+      saveState();
+      const sub = document.getElementById(`den-sub-${v}`);
+      if (sub) sub.textContent = fmtCOP(v * state.cashDraft.denoms[v]);
+      const tot = document.getElementById('cc-efectivo-total');
+      if (tot) tot.textContent = fmtCOP(draftTotals().efectivo);
+    }
+
     function renderCajero(user) {
       const accumCash = state.cashierCloses.reduce((s, c) => s + c.cashCounted, 0);
+      const d = state.cashDraft;
+      const t = draftTotals();
+
+      const pagosHtml = d.pagos.length
+        ? d.pagos.map((p, i) => `
+            <div class="flex justify-between items-center py-2.5 text-sm gap-3">
+              <div>
+                <span class="font-semibold">${p.tipo}</span>
+                ${p.ref ? `<span class="text-xs text-slate-500"> · ${p.ref}</span>` : ''}
+              </div>
+              <div class="flex items-center gap-3">
+                <span class="font-bold">${fmtCOP(p.valor)}</span>
+                <button type="button" onclick="delPago(${i})" class="text-rose-600 text-xs font-bold">Quitar</button>
+              </div>
+            </div>`).join('')
+        : '<p class="text-xs text-slate-400 py-2">Aún no hay pagos electrónicos agregados.</p>';
+
+      const denomsHtml = DENOMS.map(v => `
+        <div class="flex items-center gap-2">
+          <span class="w-20 text-xs font-semibold text-slate-600">${fmtCOP(v)}</span>
+          <input type="number" min="0" value="${d.denoms[v] || ''}" placeholder="0"
+            oninput="setDenom(${v}, this.value)"
+            class="w-20 border rounded-lg px-2 py-1 text-sm" />
+          <span id="den-sub-${v}" class="text-xs text-slate-500 ml-auto">${fmtCOP(v * (d.denoms[v] || 0))}</span>
+        </div>`).join('');
+
       return `
         <div class="space-y-5">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1271,19 +1332,42 @@
             </div>
           </div>
 
-          <form onsubmit="saveCashierClose(event)" class="bg-white rounded-2xl border p-5 space-y-4">
+          <form onsubmit="saveCashierClose(event)" onkeydown="if(event.key==='Enter' && event.target.tagName!=='BUTTON'){event.preventDefault()}" class="bg-white rounded-2xl border p-5 space-y-6">
             <h3 class="font-bold text-[#0F2557]">Registrar cierre de hoy (${todayStr()})</h3>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div><label class="text-xs font-semibold text-slate-500">Venta Total POS</label><input id="cc-pos" type="number" required class="w-full border rounded-xl p-2.5 mt-1" /></div>
               <div><label class="text-xs font-semibold text-slate-500">Efectivo según POS</label><input id="cc-cpos" type="number" required class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div><label class="text-xs font-semibold text-slate-500">Efectivo contado físico</label><input id="cc-ccnt" type="number" required class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div><label class="text-xs font-semibold text-slate-500">Transferencias POS</label><input id="cc-tpos" type="number" value="0" class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div><label class="text-xs font-semibold text-slate-500">Transferencias Banco</label><input id="cc-tbk" type="number" value="0" class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div><label class="text-xs font-semibold text-slate-500">Datáfono (POS / Banco)</label><input id="cc-card" type="number" value="0" class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div><label class="text-xs font-semibold text-slate-500">Billetes de $100.000 retirados</label><input id="cc-b100" type="number" value="0" class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div><label class="text-xs font-semibold text-slate-500">Billetes de $50.000 retirados</label><input id="cc-b50" type="number" value="0" class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div><label class="text-xs font-semibold text-slate-500">Gasto / Factura proveedor</label><input id="cc-exp" type="number" value="0" class="w-full border rounded-xl p-2.5 mt-1" /></div>
             </div>
+
+            <div class="space-y-3 border-t pt-5">
+              <h4 class="font-bold text-sm text-slate-800">Pagos electrónicos (uno por uno)</h4>
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-sm">
+                <select id="pg-tipo" class="border rounded-xl p-2.5">
+                  ${PAGO_TIPOS.map(tp => `<option>${tp}</option>`).join('')}
+                </select>
+                <input id="pg-valor" type="number" min="0" placeholder="Valor" class="border rounded-xl p-2.5" />
+                <input id="pg-ref" type="text" placeholder="Referencia (opcional)" class="border rounded-xl p-2.5" />
+                <button type="button" onclick="addPago()" class="bg-emerald-600 text-white rounded-xl px-4 py-2.5 text-sm font-semibold">+ Agregar</button>
+              </div>
+              <div class="divide-y border rounded-xl px-3">${pagosHtml}</div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div class="bg-slate-50 rounded-xl p-2.5">Transferencias Banco: <strong>${fmtCOP(t.tbk)}</strong></div>
+                <div class="bg-slate-50 rounded-xl p-2.5">Transferencias POS: <strong>${fmtCOP(t.tpos)}</strong></div>
+                <div class="bg-slate-50 rounded-xl p-2.5">Datáfono: <strong>${fmtCOP(t.datafono)}</strong></div>
+              </div>
+            </div>
+
+            <div class="space-y-3 border-t pt-5">
+              <div class="flex justify-between items-center">
+                <h4 class="font-bold text-sm text-slate-800">Conteo de efectivo</h4>
+                <span class="text-sm">Total contado: <strong id="cc-efectivo-total" class="text-[#0F2557]">${fmtCOP(t.efectivo)}</strong></span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+                ${denomsHtml}
+              </div>
+            </div>
+
             <div class="flex justify-end">
               <button type="submit" class="px-5 py-2.5 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar Cierre de Caja</button>
             </div>
@@ -1298,7 +1382,9 @@
                   <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
                     <div>
                       <div class="font-bold">${c.date} — ${c.by}</div>
-                      <div class="text-xs text-slate-500">Retiro admin: ${c.bills100k}×$100k, ${c.bills50k}×$50k · Venta POS: ${fmtCOP(c.posTotal)}</div>
+                      <div class="text-xs text-slate-500">
+                        Venta POS: ${fmtCOP(c.posTotal)} · Transf. Banco: ${fmtCOP(c.transferBank)} · Transf. POS: ${fmtCOP(c.transferPos)} · Datáfono: ${fmtCOP(c.cardPos)} · Efectivo contado: ${fmtCOP(c.cashCounted)}
+                      </div>
                     </div>
                     <div class="flex items-center gap-2">
                       <span class="px-2.5 py-1 rounded-full text-xs font-bold ${diffCash === 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
@@ -1315,24 +1401,39 @@
 
     function saveCashierClose(e) {
       e.preventDefault();
-      const cashPos = Number(document.getElementById('cc-cpos').value);
-      const cashCounted = Number(document.getElementById('cc-ccnt').value);
+      const d = state.cashDraft;
+      const t = draftTotals();
+
+      if (t.efectivo <= 0 && d.pagos.length === 0) {
+        showToast('Cuenta el efectivo y/o agrega pagos electrónicos antes de guardar', 'error');
+        return;
+      }
+
+      const posTotal = Number(document.getElementById('cc-pos').value) || 0;
+      const cashPos = Number(document.getElementById('cc-cpos').value) || 0;
+      const cashCounted = t.efectivo;
+
       state.cashierCloses.unshift({
         id: uid(),
         date: todayStr(),
-        posTotal: Number(document.getElementById('cc-pos').value),
+        posTotal,
         cashPos,
         cashCounted,
-        transferPos: Number(document.getElementById('cc-tpos').value),
-        transferBank: Number(document.getElementById('cc-tbk').value),
-        cardPos: Number(document.getElementById('cc-card').value),
-        cardBank: Number(document.getElementById('cc-card').value),
-        bills100k: Number(document.getElementById('cc-b100').value),
-        bills50k: Number(document.getElementById('cc-b50').value),
+        transferPos: t.tpos,
+        transferBank: t.tbk,
+        cardPos: t.datafono,
+        cardBank: 0,
+        bills100k: Number(d.denoms[100000]) || 0,
+        bills50k: Number(d.denoms[50000]) || 0,
+        denominations: { ...d.denoms },
+        pagos: d.pagos.map(p => ({ ...p })),
         expenses: [],
         by: getCurrentUser().name
       });
+
+      state.cashDraft = { pagos: [], denoms: {} };
       saveState();
+
       if (cashCounted !== cashPos) {
         showToast(`¡Atención! Hay una variación de ${fmtCOP(cashCounted - cashPos)} en efectivo.`, 'warning');
       } else {
@@ -1488,7 +1589,7 @@
     }
 
     // =========================================================================
-    // 10. AJUSTES (ESTILO AJUSTES DE TELÉFONO + GESTIÓN EMPLEADOS/PIN)
+    // 10. AJUSTES
     // =========================================================================
     function renderAjustes() {
       return `
@@ -1704,7 +1805,8 @@
             session: state.session,
             settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) },
             payroll: { ...INITIAL_STATE.payroll, ...(parsed.payroll || {}) },
-            inventory: { ...INITIAL_STATE.inventory, ...(parsed.inventory || {}) }
+            inventory: { ...INITIAL_STATE.inventory, ...(parsed.inventory || {}) },
+            cashDraft: parsed.cashDraft || { pagos: [], denoms: {} }
           };
           saveState();
           showToast('Respaldo JSON importado.', 'success');
