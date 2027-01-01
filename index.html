@@ -72,11 +72,14 @@
       return '$' + val.toLocaleString('es-CO');
     };
 
-    const todayStr = () => new Date().toISOString().split('T')[0];
-    const nowTimeStr = () => {
-      const d = new Date();
-      return d.toTimeString().slice(0, 5);
-    };
+    // Fecha y hora siempre en zona America/Bogota (no depende del reloj del dispositivo en UTC)
+    const todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const nowTimeStr = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false });
+
+    // Crea una lista de catálogo: pares [id, etiqueta]
+    function mkCat(pairs) {
+      return pairs.map(([id, etiqueta], i) => ({ id, etiqueta, orden: i + 1, activo: true }));
+    }
     const uid = () => Math.random().toString(36).slice(2, 10);
 
     function showToast(message, type = 'info') {
@@ -132,7 +135,7 @@
         fixedExpensesCategories: ['Arriendo', 'Servicios Públicos', 'Internet', 'Nómina'],
         variableExpensesCategories: ['Insumos', 'Reparaciones', 'Publicidad', 'Otros'],
         taxCategories: ['ICA', 'IVA', 'Retefuente', '4x1000'],
-        rolesList: ['Admin', 'Cajero', 'Encargado', 'Empleado'],
+        rolesList: ['Admin', 'Cajero', 'Encargado', 'Empleado', 'Jefe de Cocina'],
         jobTitles: [
           { name: 'Administración', doesCleaning: false, rotatable: false },
           { name: 'Cajero', doesCleaning: false, rotatable: true },
@@ -200,7 +203,19 @@
         { id: 'o3', name: 'Servilletas paquete x100', qty: 6, unit: 'paq', manual: true, order: true }
       ],
       cashierCloses: [],
-      cashDraft: { pagos: [], denoms: {}, ventas: {}, posTransf: '' },
+      cashDraft: { pagos: [], denoms: {}, ventas: {}, posTransf: '', gastos: [], baseCierre: '' },
+      auditoria: [],
+      aperturas: [],
+      cocinaPedidos: [],
+      cocinaCalendario: [],
+      catalogos: {
+        unidades_medida: mkCat([['u_kg', 'kg'], ['u_g', 'g'], ['u_l', 'L'], ['u_und', 'und'], ['u_paq', 'paq']]),
+        prioridades_pedido: mkCat([['p_alta', 'Alta'], ['p_media', 'Media'], ['p_baja', 'Baja']]),
+        categorias_gasto_caja: mkCat([['g1', 'Insumos cocina'], ['g2', 'Domicilios'], ['g3', 'Aseo'], ['g4', 'Mantenimiento'], ['g5', 'Factura Proveedor'], ['g6', 'Otro']]),
+        motivos_diferencia_caja: mkCat([['m1', 'Error al contar'], ['m2', 'Billete falso o retirado'], ['m3', 'Gasto sin registrar'], ['m4', 'Cambio dado de más o de menos'], ['m5', 'Otro']]),
+        areas_responsables: mkCat([['a1', 'Cocina'], ['a2', 'Salón'], ['a3', 'Bodega'], ['a4', 'Caja']]),
+        estados_tarea_cocina: mkCat([['programado', 'Programado'], ['en_proceso', 'En proceso'], ['completado', 'Completado']])
+      },
       invoices: [
         { id: 'i1', date: todayStr(), supplier: 'Distribuidora Santander', value: 480000, paymentMethod: 'Ya pagada (Banco)', confirmed: false, hasPhoto: true, photoUrl: '' },
         { id: 'i2', date: todayStr(), supplier: 'Cárnicos del Oriente', value: 320000, paymentMethod: 'Pagada de caja', confirmed: true, hasPhoto: false, photoUrl: '' }
@@ -241,11 +256,11 @@
       setDays('e6', [16,17,22,23,25,27,28,29], [], [18,19,20,21,24,26,30,31]);
     }
 
-    function ensureEmployeePayrollEntry(emp) {
-      if (!state.payroll.records[emp.id]) {
-        state.payroll.records[emp.id] = {};
+    function ensureEmployeePayrollEntry(emp, st = state) {
+      if (!st.payroll.records[emp.id]) {
+        st.payroll.records[emp.id] = {};
         for (let d = 1; d <= 31; d++) {
-          state.payroll.records[emp.id][d] = {
+          st.payroll.records[emp.id][d] = {
             status: 'absent',
             extra: 0,
             rateOverride: null,
@@ -253,8 +268,8 @@
           };
         }
       }
-      if (!state.payroll.adjustments[emp.id]) {
-        state.payroll.adjustments[emp.id] = {
+      if (!st.payroll.adjustments[emp.id]) {
+        st.payroll.adjustments[emp.id] = {
           bonus: 0, discount: 0, transport: 0, prestaciones: 0, vacation: 0, loan: 0
         };
       }
@@ -292,7 +307,7 @@
         if (!Array.isArray(merged.employees) || merged.employees.length === 0) {
           merged.employees = INITIAL_STATE.employees;
         }
-        merged.employees.forEach(emp => ensureEmployeePayrollEntry(emp));
+        merged.employees.forEach(emp => ensureEmployeePayrollEntry(emp, merged));
         return merged;
       } catch (e) {
         console.warn('Error cargando estado local:', e);
@@ -301,6 +316,7 @@
     }
 
     let state = loadState();
+    if (!state.settings.rolesList.includes('Jefe de Cocina')) state.settings.rolesList.push('Jefe de Cocina');
 
     function getCurrentUser() {
       if (!state.session) return null;
@@ -308,10 +324,11 @@
     }
 
     const ROLE_TABS = {
-      Admin: ['nomina', 'asistencia', 'checklist', 'inventario', 'pedidos', 'cajero', 'facturas', 'contable', 'novedades', 'ajustes'],
+      Admin: ['nomina', 'asistencia', 'checklist', 'inventario', 'pedidos', 'cajero', 'facturas', 'contable', 'novedades', 'cocina', 'ajustes'],
       Cajero: ['asistencia', 'checklist', 'cajero', 'facturas', 'inventario', 'novedades'],
       Encargado: ['asistencia', 'checklist', 'inventario', 'pedidos', 'facturas', 'novedades'],
-      Empleado: ['perfil', 'asistencia', 'checklist', 'novedades']
+      Empleado: ['perfil', 'asistencia', 'checklist', 'novedades'],
+      'Jefe de Cocina': ['cocina', 'asistencia', 'checklist', 'novedades']
     };
 
     const TAB_META = {
@@ -325,6 +342,7 @@
       facturas: { label: 'Facturas', icon: '📑' },
       contable: { label: 'Contable', icon: '📊' },
       novedades: { label: 'Novedades', icon: '⚠️' },
+      cocina: { label: 'Cocina', icon: '👨‍🍳' },
       ajustes: { label: 'Ajustes', icon: '⚙️' }
     };
 
@@ -574,6 +592,7 @@
         case 'facturas': return renderFacturas(user);
         case 'contable': return renderContable();
         case 'novedades': return renderNovedades(user);
+        case 'cocina': return renderCocina(user);
         case 'ajustes': return renderAjustes();
         default: return renderNomina();
       }
@@ -927,6 +946,7 @@
                 <button onclick="markAttendance('${user.id}')" class="px-5 py-3 rounded-2xl text-white font-bold shadow-md transition ${myRecord ? 'bg-rose-600 hover:bg-rose-700' : 'bg-[#0F2557] hover:bg-blue-950'}">
                   ${myRecord ? '⏹️ Cerrar mi turno' : '▶️ Abrir mi turno'}
                 </button>` : ''}
+              ${user.role === 'Admin' ? `<button onclick="openEditHorasModal()" class="px-5 py-3 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-bold shadow-md">✏️ Editar horas (admin)</button>` : ''}
               ${canCloseShifts(user) ? `
                 <button onclick="closeAllShifts(${user.role === 'Admin'})" class="px-5 py-3 rounded-2xl bg-slate-800 hover:bg-slate-900 text-white font-bold shadow-md transition ${openCount === 0 ? 'opacity-50' : ''}">
                   🔒 Se acabó el turno (cerrar a todos)
@@ -1452,6 +1472,7 @@
             </div>
           </div>
 
+          ${renderAperturaSection(user)}
           <form onsubmit="saveCashierClose(event)" onkeydown="if(event.key==='Enter' && event.target.tagName!=='BUTTON'){event.preventDefault()}" class="bg-white rounded-2xl border p-5 space-y-6">
             <h3 class="font-bold text-[#0F2557]">Registrar cierre de hoy (${todayStr()})</h3>
 
@@ -1503,6 +1524,8 @@
               <div class="divide-y border rounded-xl px-3">${productosHtml}</div>
             </div>
 
+            ${renderGastosSection()}
+
             <div class="flex justify-end">
               <button type="submit" class="px-5 py-2.5 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar Cierre de Caja</button>
             </div>
@@ -1541,6 +1564,8 @@
 
     function saveCashierClose(e) {
       e.preventDefault();
+      if (!validarCierreCaja()) return;
+      e.preventDefault();
       const d = state.cashDraft;
       const t = draftTotals();
 
@@ -1552,6 +1577,10 @@
       const posTotal = Number(document.getElementById('cc-pos').value) || 0;
       const cashPos = Number(document.getElementById('cc-cpos').value) || 0;
       const cashCounted = t.efectivo;
+      const gastosEf = draftGastos().filter(g => g.metodo === 'Efectivo caja').reduce((s, g) => s + Number(g.monto || 0), 0);
+      const efectivoEsperado = cashPos - gastosEf;
+      const diferenciaCierre = cashCounted - efectivoEsperado;
+      const baseDejada = Number(document.getElementById('cc-base').value);
       const transferPosSegunPos = Number(d.posTransf) || 0;
       const productosVendidos = state.inventory.products.map(p => ({ id: p.id, name: p.name, qty: ventaQty(p) }));
       const unidadesVendidas = productosVendidos.reduce((s, p) => s + p.qty, 0);
@@ -1565,6 +1594,12 @@
         posTotal,
         cashPos,
         cashCounted,
+        efectivoEsperado,
+        diferenciaCierre,
+        baseDejada,
+        gastos: draftGastos().map(g => ({ ...g })),
+        usuario_id: getCurrentUser().id,
+        hora_cierre: nowTimeStr(),
         transferPosSegunPos,
         transferPos: t.tpos,
         transferBank: t.tbk,
@@ -1580,11 +1615,11 @@
         by: getCurrentUser().name
       });
 
-      state.cashDraft = { pagos: [], denoms: {}, ventas: {}, posTransf: '' };
+      state.cashDraft = { pagos: [], denoms: {}, ventas: {}, posTransf: '', gastos: [], baseCierre: '' };
       saveState();
 
-      if (cashCounted !== cashPos) {
-        showToast(`¡Atención! Hay una variación de ${fmtCOP(cashCounted - cashPos)} en efectivo.`, 'warning');
+      if (diferenciaCierre !== 0) {
+        showToast(`¡Atención! Hay una variación de ${fmtCOP(diferenciaCierre)} en efectivo.`, 'warning');
       } else {
         showToast('Cierre de caja guardado y cuadrado.', 'success');
       }
@@ -1740,7 +1775,7 @@
     // =========================================================================
     // 10. AJUSTES
     // =========================================================================
-    function renderAjustes() {
+    function renderAjustesBase() {
       const jobs = state.settings.jobTitles || [];
       return `
         <div class="space-y-5">
@@ -1825,6 +1860,505 @@
           </div>
         </div>
       `;
+    }
+
+    // =========================================================================
+    // HELPERS: catálogos, auditoría, gastos del borrador
+    // =========================================================================
+    function activeCat(name) {
+      return (state.catalogos[name] || []).filter(x => x.activo).sort((a, b) => a.orden - b.orden);
+    }
+
+    function catOpts(name, selected = '') {
+      return activeCat(name).map(x => `<option value="${x.etiqueta}" ${x.etiqueta === selected ? 'selected' : ''}>${x.etiqueta}</option>`).join('');
+    }
+
+    function catSelect(name, id, selected = '') {
+      return `<select id="${id}" class="w-full border rounded-xl p-2.5 text-sm">${catOpts(name, selected)}</select>`;
+    }
+
+    // Registro de auditoría: solo se agrega, nunca se edita ni se borra desde la app
+    function auditar(accion, valorAnterior, valorNuevo, motivo) {
+      const u = getCurrentUser();
+      state.auditoria.unshift({
+        id: uid(),
+        accion,
+        usuario_id: u ? u.id : 'sistema',
+        timestamp: new Date().toISOString(),
+        valor_anterior: valorAnterior ?? null,
+        valor_nuevo: valorNuevo ?? null,
+        motivo: motivo || ''
+      });
+    }
+
+    function draftGastos() { return state.cashDraft.gastos || []; }
+    function draftBaseCierre() { return state.cashDraft.baseCierre || ''; }
+    function setBaseCierre(v) { state.cashDraft.baseCierre = v; saveState(); }
+
+    // =========================================================================
+    // EDICIÓN DE HORAS DE TURNO (solo Admin, con motivo y auditoría)
+    // =========================================================================
+    function openEditHorasModal() {
+      const todays = state.attendance.filter(a => a.date === todayStr());
+      if (todays.length === 0) {
+        showToast('No hay turnos hoy para editar.', 'info');
+        return;
+      }
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex justify-between items-center border-b pb-3">
+            <h3 class="font-bold text-lg text-[#0F2557]">Editar horas de turno</h3>
+            <button onclick="closeModal()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <p class="text-xs text-slate-500">Cada cambio exige motivo y queda registrado en auditoría.</p>
+          ${todays.map(a => {
+            const emp = state.employees.find(e => e.id === a.empId);
+            return `
+              <div class="border rounded-xl p-3 space-y-2 text-sm">
+                <div class="font-bold">${emp?.name || '—'}</div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div><label class="text-xs text-slate-500">Entrada</label><input id="eh-in-${a.id}" type="time" value="${a.checkIn}" class="w-full border rounded-lg p-2" /></div>
+                  <div><label class="text-xs text-slate-500">Salida</label><input id="eh-out-${a.id}" type="time" value="${a.checkOut || ''}" class="w-full border rounded-lg p-2" /></div>
+                </div>
+                <input id="eh-motivo-${a.id}" placeholder="Motivo del cambio (obligatorio)" class="w-full border rounded-lg p-2 text-xs" />
+                <button onclick="guardarEdicionHoras('${a.id}')" class="px-3 py-1.5 rounded-lg bg-[#0F2557] text-white text-xs font-semibold">Guardar esta fila</button>
+              </div>`;
+          }).join('')}
+          <div class="flex justify-end"><button onclick="closeModal()" class="px-4 py-2 border rounded-xl text-sm">Cerrar</button></div>
+        </div>
+      `);
+    }
+
+    function guardarEdicionHoras(id) {
+      const a = state.attendance.find(x => x.id === id);
+      if (!a) return;
+      const newIn = document.getElementById(`eh-in-${id}`).value;
+      const newOut = document.getElementById(`eh-out-${id}`).value || null;
+      const motivo = document.getElementById(`eh-motivo-${id}`).value.trim();
+      if (newIn === a.checkIn && newOut === a.checkOut) {
+        showToast('No hay cambios en esta fila.', 'info');
+        return;
+      }
+      if (!newIn) {
+        showToast('La hora de entrada no puede quedar vacía.', 'error');
+        return;
+      }
+      if (!motivo) {
+        showToast('Escribe el motivo del cambio.', 'error');
+        return;
+      }
+      const anterior = `entrada ${a.checkIn} / salida ${a.checkOut || '—'}`;
+      const nuevo = `entrada ${newIn} / salida ${newOut || '—'}`;
+      auditar('edicion_horas_turno', anterior, nuevo, motivo);
+      a.checkIn = newIn;
+      a.checkOut = newOut;
+      a.status = newOut ? 'Finalizado' : 'En turno';
+      saveState();
+      closeModal();
+      showToast('Horas actualizadas y registradas en auditoría', 'success');
+      render();
+    }
+
+    // =========================================================================
+    // APERTURA DE CAJA (base inicial vs base dejada en el cierre anterior)
+    // =========================================================================
+    function ultimoCierreConBase() {
+      return state.cashierCloses.find(c => c.baseDejada !== undefined && c.baseDejada !== null);
+    }
+
+    function aperturaHoy() {
+      return state.aperturas.find(a => a.fecha === todayStr());
+    }
+
+    function validarMotivoApertura() {
+      const ult = ultimoCierreConBase();
+      const val = document.getElementById('ap-base')?.value;
+      const req = document.getElementById('ap-motivo-req');
+      if (!req) return;
+      const necesita = !!ult && val !== undefined && val !== '' && Number(val) !== Number(ult.baseDejada);
+      req.classList.toggle('hidden', !necesita);
+    }
+
+    function renderAperturaSection(user) {
+      const ult = ultimoCierreConBase();
+      const ap = aperturaHoy();
+      const difs = state.aperturas.filter(a => a.tiene_diferencia_base).slice(0, 5);
+
+      const banner = ult
+        ? `<div class="bg-sky-50 border-2 border-sky-300 rounded-2xl p-4 text-sm text-sky-900">
+            <div class="font-bold">Base dejada en el cierre anterior: ${fmtCOP(ult.baseDejada)}</div>
+            <div class="text-xs mt-1">Cerró: ${ult.by} · Hora: ${ult.hora_cierre || '—'} · Fecha: ${ult.date}</div>
+          </div>`
+        : `<div class="bg-slate-50 border rounded-2xl p-4 text-sm text-slate-500">Todavía no hay una base registrada en un cierre anterior.</div>`;
+
+      const alertaAdmin = (user.role === 'Admin' && difs.length)
+        ? `<div class="bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 text-sm text-amber-900">
+            <div class="font-bold">⚠️ Diferencias de base registradas en aperturas</div>
+            ${difs.map(a => `<div class="text-xs mt-1">${a.fecha} · ${a.usuario}: base ${fmtCOP(a.base_apertura)} vs anterior ${fmtCOP(a.base_cierre_anterior)} · Motivo: ${a.motivo_diferencia}</div>`).join('')}
+          </div>`
+        : '';
+
+      const bloque = ap
+        ? `<div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-sm text-emerald-900">
+            Apertura de hoy registrada: base ${fmtCOP(ap.base_apertura)} (${ap.usuario}, ${ap.hora}).
+            ${ap.tiene_diferencia_base ? `Diferencia justificada: ${ap.motivo_diferencia}.` : 'Sin diferencia con el cierre anterior.'}
+          </div>`
+        : `<div class="bg-white rounded-2xl border p-5 space-y-3">
+            <h3 class="font-bold text-[#0F2557]">🔓 Apertura de caja de hoy</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div>
+                <label class="text-xs font-semibold text-slate-500">Base inicial real (efectivo al abrir)</label>
+                <input id="ap-base" type="number" min="0" oninput="validarMotivoApertura()" class="w-full border rounded-xl p-2.5 mt-1" />
+              </div>
+              <div>
+                <label class="text-xs font-semibold text-slate-500">¿Por qué es diferente? <span id="ap-motivo-req" class="hidden text-rose-600">(obligatorio)</span></label>
+                <select id="ap-motivo" class="w-full border rounded-xl p-2.5 text-sm mt-1">
+                  <option value="">— Selecciona un motivo —</option>
+                  ${catOpts('motivos_diferencia_caja')}
+                </select>
+              </div>
+            </div>
+            <button onclick="registrarApertura()" class="px-5 py-2.5 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Registrar apertura</button>
+          </div>`;
+
+      return `<div class="space-y-3">${alertaAdmin}${banner}${bloque}</div>`;
+    }
+
+    function registrarApertura() {
+      if (aperturaHoy()) {
+        showToast('Ya registraste la apertura de hoy.', 'info');
+        return;
+      }
+      const baseStr = document.getElementById('ap-base').value;
+      if (baseStr === '') {
+        showToast('Escribe la base inicial.', 'error');
+        return;
+      }
+      const base = Number(baseStr);
+      const ult = ultimoCierreConBase();
+      const baseAnterior = ult ? Number(ult.baseDejada) : null;
+      const motivo = document.getElementById('ap-motivo').value;
+      const tieneDif = baseAnterior !== null && base !== baseAnterior;
+
+      if (tieneDif && !motivo) {
+        showToast('La base no coincide con la del cierre anterior. Selecciona el motivo.', 'error');
+        return;
+      }
+
+      const u = getCurrentUser();
+      state.aperturas.unshift({
+        id: uid(),
+        fecha: todayStr(),
+        base_apertura: base,
+        base_cierre_anterior: baseAnterior,
+        motivo_diferencia: tieneDif ? motivo : '',
+        tiene_diferencia_base: tieneDif,
+        usuario_id: u.id,
+        usuario: u.name,
+        hora: nowTimeStr()
+      });
+
+      if (tieneDif) auditar('diferencia_base_apertura', fmtCOP(baseAnterior), fmtCOP(base), motivo);
+      saveState();
+      showToast(tieneDif ? 'Apertura registrada con diferencia (queda alerta para el admin)' : 'Apertura registrada', tieneDif ? 'warning' : 'success');
+      render();
+    }
+
+    // =========================================================================
+    // GASTOS DE CAJA MENOR (restan del efectivo esperado del arqueo)
+    // =========================================================================
+    function renderGastosSection() {
+      const gastos = draftGastos();
+      const efectivoTotal = gastos
+        .filter(g => g.metodo === 'Efectivo caja')
+        .reduce((s, g) => s + Number(g.monto || 0), 0);
+      return `
+        <div class="space-y-3 border-t pt-5">
+          <h4 class="font-bold text-sm text-slate-800">Gastos de caja menor del turno</h4>
+          <p class="text-xs text-slate-500">Los gastos pagados en efectivo se restan del efectivo esperado del arqueo.</p>
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 text-sm">
+            <input id="gc-concepto" placeholder="Concepto" class="border rounded-xl p-2.5 sm:col-span-2" />
+            <input id="gc-monto" type="number" min="0" placeholder="Monto" class="border rounded-xl p-2.5" />
+            ${catSelect('categorias_gasto_caja', 'gc-cat')}
+            <select id="gc-metodo" class="border rounded-xl p-2.5 text-sm"><option>Efectivo caja</option><option>Transferencia</option><option>Otro</option></select>
+            <input id="gc-nota" placeholder="Comprobante / nota (opcional)" class="border rounded-xl p-2.5 sm:col-span-4" />
+            <button type="button" onclick="addGasto()" class="bg-emerald-600 text-white rounded-xl px-4 py-2.5 text-sm font-semibold">+ Agregar</button>
+          </div>
+          <div class="divide-y border rounded-xl px-3">
+            ${gastos.length === 0 ? '<p class="py-2 text-xs text-slate-400">No hay gastos registrados en este cierre.</p>' : ''}
+            ${gastos.map((g, i) => `
+              <div class="py-2 flex justify-between items-center gap-3 text-sm">
+                <div><span class="font-semibold">${g.concepto}</span> <span class="text-xs text-slate-500">· ${g.categoria} · ${g.metodo}${g.nota ? ' · ' + g.nota : ''}</span></div>
+                <div class="flex items-center gap-3"><span class="font-bold">${fmtCOP(g.monto)}</span><button type="button" onclick="anularGasto(${i})" class="text-rose-600 text-xs font-bold">Anular</button></div>
+              </div>`).join('')}
+          </div>
+          <div class="text-xs">Gastos en efectivo que restan del arqueo: <strong id="cc-gastos-total">${fmtCOP(efectivoTotal)}</strong></div>
+          <div>
+            <label class="text-xs font-semibold text-slate-500">Base que queda en caja para mañana</label>
+            <input id="cc-base" type="number" min="0" value="${draftBaseCierre()}" oninput="setBaseCierre(this.value)" class="w-full sm:w-1/2 border rounded-xl p-2.5 mt-1" />
+          </div>
+        </div>`;
+    }
+
+    function addGasto() {
+      const concepto = document.getElementById('gc-concepto').value.trim();
+      const monto = Number(document.getElementById('gc-monto').value);
+      const categoria = document.getElementById('gc-cat').value;
+      const metodo = document.getElementById('gc-metodo').value;
+      const nota = document.getElementById('gc-nota').value.trim();
+      if (!concepto || !monto || monto <= 0) {
+        showToast('Escribe el concepto y un monto válido.', 'error');
+        return;
+      }
+      const u = getCurrentUser();
+      if (!state.cashDraft.gastos) state.cashDraft.gastos = [];
+      state.cashDraft.gastos.push({ id: uid(), concepto, monto, categoria, metodo, nota, usuario_id: u.id, fecha: todayStr(), hora: nowTimeStr() });
+      saveState();
+      render();
+    }
+
+    function anularGasto(i) {
+      const g = draftGastos()[i];
+      if (!g) return;
+      auditar('anulacion_gasto_caja_menor', `${g.concepto} ${fmtCOP(g.monto)}`, 'anulado', 'Anulado antes de guardar el cierre');
+      state.cashDraft.gastos.splice(i, 1);
+      saveState();
+      showToast('Gasto anulado y registrado en auditoría', 'info');
+      render();
+    }
+
+    // Validación antes de guardar el cierre
+    function validarCierreCaja() {
+      if (!aperturaHoy()) {
+        showToast('Registra primero la apertura de caja de hoy.', 'error');
+        return false;
+      }
+      const b = document.getElementById('cc-base')?.value;
+      if (b === undefined || b === '') {
+        showToast('Escribe la base que queda en caja para mañana.', 'error');
+        return false;
+      }
+      return true;
+    }
+
+    // =========================================================================
+    // MÓDULO COCINA (independiente: pedidos propios y calendario de producción)
+    // =========================================================================
+    function renderCocina(user) {
+      const pedidos = state.cocinaPedidos;
+      const cal = [...state.cocinaCalendario].sort((a, b) => a.fecha_programada.localeCompare(b.fecha_programada));
+      return `
+        <div class="space-y-6">
+          <div>
+            <h2 class="text-2xl font-bold text-slate-900">Cocina</h2>
+            <p class="text-sm text-slate-500">Pedidos de insumos exclusivos de cocina y calendario de producción. No comparte inventario con caja ni salón.</p>
+          </div>
+
+          <div class="bg-white rounded-2xl border p-5 space-y-4">
+            <h3 class="font-bold text-[#0F2557]">🛒 Solicitud de insumos</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-6 gap-2 text-sm">
+              <input id="cp-item" placeholder="Insumo o producto" class="sm:col-span-2 border rounded-xl p-2.5" />
+              <input id="cp-cant" type="number" min="0" placeholder="Cantidad" class="border rounded-xl p-2.5" />
+              ${catSelect('unidades_medida', 'cp-unidad')}
+              ${catSelect('prioridades_pedido', 'cp-prio')}
+              <button onclick="addPedidoCocina()" class="bg-[#0F2557] text-white rounded-xl px-4 py-2.5 text-sm font-semibold">+ Enviar</button>
+            </div>
+            <div class="divide-y border rounded-xl">
+              ${pedidos.length === 0 ? '<p class="p-3 text-xs text-slate-400">No hay solicitudes.</p>' : ''}
+              ${pedidos.map(p => `
+                <div class="p-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div>
+                    <div class="font-semibold">${p.item} — ${p.cantidad} ${p.unidad}</div>
+                    <div class="text-xs text-slate-500">${p.fecha} · Prioridad: ${p.prioridad} · Por ${p.creado_por}</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <select onchange="cambiarEstadoPedido('${p.id}', this.value)" class="border rounded-lg px-2 py-1 text-xs">
+                      ${['pendiente', 'aprobado', 'recibido'].map(e => `<option value="${e}" ${p.estado === e ? 'selected' : ''}>${e}</option>`).join('')}
+                    </select>
+                    <button onclick="quitarPedidoCocina('${p.id}')" class="text-rose-600 text-xs font-bold">Quitar</button>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border p-5 space-y-4">
+            <h3 class="font-bold text-[#0F2557]">📅 Calendario de producción</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-6 gap-2 text-sm">
+              <input id="ct-titulo" placeholder="Tarea (ej. Salsa BBQ, porcionado de pollo)" class="sm:col-span-2 border rounded-xl p-2.5" />
+              <input id="ct-fecha" type="date" value="${todayStr()}" class="border rounded-xl p-2.5" />
+              <input id="ct-resp" placeholder="Responsable" class="border rounded-xl p-2.5" />
+              <input id="ct-notas" placeholder="Cantidad estimada y notas" class="border rounded-xl p-2.5" />
+              <button onclick="addTareaCocina()" class="bg-emerald-600 text-white rounded-xl px-4 py-2.5 text-sm font-semibold">+ Programar</button>
+            </div>
+            <div class="divide-y border rounded-xl">
+              ${cal.length === 0 ? '<p class="p-3 text-xs text-slate-400">No hay tareas programadas.</p>' : ''}
+              ${cal.map(t => `
+                <div class="p-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div>
+                    <div class="font-semibold">${t.titulo}</div>
+                    <div class="text-xs text-slate-500">${t.fecha_programada} · ${t.responsable || 'Sin responsable'}${t.notas ? ' · ' + t.notas : ''}</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <select onchange="cambiarEstadoTarea('${t.id}', this.value)" class="border rounded-lg px-2 py-1 text-xs">
+                      ${activeCat('estados_tarea_cocina').map(x => `<option value="${x.etiqueta}" ${t.estado === x.etiqueta ? 'selected' : ''}>${x.etiqueta}</option>`).join('')}
+                    </select>
+                    <button onclick="quitarTareaCocina('${t.id}')" class="text-rose-600 text-xs font-bold">Quitar</button>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function addPedidoCocina() {
+      const item = document.getElementById('cp-item').value.trim();
+      const cantidad = Number(document.getElementById('cp-cant').value);
+      const unidad = document.getElementById('cp-unidad').value;
+      const prioridad = document.getElementById('cp-prio').value;
+      if (!item || !cantidad) {
+        showToast('Escribe el insumo y la cantidad.', 'error');
+        return;
+      }
+      state.cocinaPedidos.unshift({ id: uid(), item, cantidad, unidad, prioridad, estado: 'pendiente', creado_por: getCurrentUser().name, fecha: todayStr() });
+      saveState();
+      showToast('Solicitud enviada', 'success');
+      render();
+    }
+
+    function cambiarEstadoPedido(id, estado) {
+      const p = state.cocinaPedidos.find(x => x.id === id);
+      if (p) { p.estado = estado; saveState(); render(); }
+    }
+
+    function quitarPedidoCocina(id) {
+      state.cocinaPedidos = state.cocinaPedidos.filter(x => x.id !== id);
+      saveState();
+      render();
+    }
+
+    function addTareaCocina() {
+      const titulo = document.getElementById('ct-titulo').value.trim();
+      const fecha = document.getElementById('ct-fecha').value;
+      const responsable = document.getElementById('ct-resp').value.trim();
+      const notas = document.getElementById('ct-notas').value.trim();
+      if (!titulo || !fecha) {
+        showToast('Escribe la tarea y la fecha.', 'error');
+        return;
+      }
+      const estadoInicial = activeCat('estados_tarea_cocina')[0]?.etiqueta || 'Programado';
+      state.cocinaCalendario.push({ id: uid(), titulo, fecha_programada: fecha, responsable, notas, estado: estadoInicial, creado_por: getCurrentUser().name });
+      saveState();
+      showToast('Tarea programada', 'success');
+      render();
+    }
+
+    function cambiarEstadoTarea(id, estado) {
+      const t = state.cocinaCalendario.find(x => x.id === id);
+      if (t) { t.estado = estado; saveState(); render(); }
+    }
+
+    function quitarTareaCocina(id) {
+      state.cocinaCalendario = state.cocinaCalendario.filter(x => x.id !== id);
+      saveState();
+      render();
+    }
+
+    // =========================================================================
+    // AJUSTES: base + catálogos editables + auditoría
+    // =========================================================================
+    function renderAjustes() {
+      const cats = [
+        ['unidades_medida', 'Unidades de medida'],
+        ['prioridades_pedido', 'Prioridades de pedido'],
+        ['categorias_gasto_caja', 'Categorías de gasto de caja'],
+        ['motivos_diferencia_caja', 'Motivos de diferencia de caja'],
+        ['areas_responsables', 'Áreas responsables'],
+        ['estados_tarea_cocina', 'Estados de tarea de cocina']
+      ];
+      return `
+        <div class="space-y-5">
+          ${renderAjustesBase()}
+          <div class="bg-white rounded-2xl border p-5 space-y-4">
+            <h3 class="font-bold text-[#0F2557]">🧩 Desplegables (catálogos)</h3>
+            <p class="text-xs text-slate-500">Puedes agregar opciones, cambiar nombre u orden, o desactivarlas. No se borran: las desactivadas dejan de salir en formularios nuevos, pero se conservan en los registros anteriores.</p>
+            ${cats.map(([key, label]) => `
+              <div class="border rounded-xl p-3 space-y-2">
+                <div class="font-bold text-sm">${label}</div>
+                ${(state.catalogos[key] || []).slice().sort((a, b) => a.orden - b.orden).map(x => `
+                  <div class="flex flex-wrap items-center gap-2 text-sm ${x.activo ? '' : 'opacity-50'}">
+                    <input id="cat-${x.id}" value="${x.etiqueta}" class="flex-1 min-w-[140px] border rounded-lg px-2 py-1" />
+                    <input id="catord-${x.id}" type="number" value="${x.orden}" title="Orden" class="w-16 border rounded-lg px-2 py-1" />
+                    <button onclick="guardarCatalogo('${key}', '${x.id}')" class="px-2 py-1 rounded-lg bg-sky-600 text-white text-xs font-semibold">Guardar</button>
+                    <button onclick="toggleCatalogo('${key}', '${x.id}')" class="px-2 py-1 rounded-lg ${x.activo ? 'bg-amber-500' : 'bg-emerald-600'} text-white text-xs font-semibold">${x.activo ? 'Desactivar' : 'Activar'}</button>
+                  </div>`).join('')}
+                <div class="flex gap-2 pt-1">
+                  <input id="new-${key}" placeholder="Nueva opción" class="flex-1 border rounded-lg px-2 py-1 text-sm" />
+                  <button onclick="agregarCatalogo('${key}')" class="px-3 py-1 rounded-lg bg-[#0F2557] text-white text-xs font-semibold">+ Agregar</button>
+                </div>
+              </div>`).join('')}
+          </div>
+          <div class="bg-white rounded-2xl border p-5 space-y-3">
+            <h3 class="font-bold text-[#0F2557]">🧾 Auditoría (últimos 30 registros)</h3>
+            ${state.auditoria.length === 0 ? '<p class="text-xs text-slate-400">Sin registros.</p>' : ''}
+            <div class="divide-y text-xs max-h-72 overflow-y-auto">
+              ${state.auditoria.slice(0, 30).map(a => `
+                <div class="py-2">
+                  <strong>${a.accion}</strong> · ${new Date(a.timestamp).toLocaleString('es-CO', { timeZone: 'America/Bogota' })} · ${state.employees.find(e => e.id === a.usuario_id)?.name || a.usuario_id}<br/>
+                  Antes: ${a.valor_anterior ?? '—'} → Después: ${a.valor_nuevo ?? '—'}${a.motivo ? ` · Motivo: ${a.motivo}` : ''}
+                </div>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function guardarCatalogo(key, id) {
+      const item = state.catalogos[key].find(x => x.id === id);
+      if (!item) return;
+      const nuevoTxt = document.getElementById(`cat-${id}`).value.trim();
+      const nuevoOrden = Number(document.getElementById(`catord-${id}`).value) || item.orden;
+      if (!nuevoTxt) {
+        showToast('La opción no puede quedar vacía.', 'error');
+        return;
+      }
+      if (nuevoTxt !== item.etiqueta || nuevoOrden !== item.orden) {
+        auditar('cambio_catalogo', `${key}: ${item.etiqueta} (orden ${item.orden})`, `${key}: ${nuevoTxt} (orden ${nuevoOrden})`, 'Edición de catálogo');
+      }
+      item.etiqueta = nuevoTxt;
+      item.orden = nuevoOrden;
+      saveState();
+      showToast('Opción actualizada', 'success');
+      render();
+    }
+
+    function toggleCatalogo(key, id) {
+      const item = state.catalogos[key].find(x => x.id === id);
+      if (!item) return;
+      const antes = item.activo;
+      item.activo = !item.activo;
+      auditar('cambio_catalogo', `${key}: ${item.etiqueta} activo=${antes}`, `${key}: ${item.etiqueta} activo=${item.activo}`, item.activo ? 'Activada' : 'Desactivada');
+      saveState();
+      render();
+    }
+
+    function agregarCatalogo(key) {
+      const txt = document.getElementById(`new-${key}`).value.trim();
+      if (!txt) {
+        showToast('Escribe la nueva opción.', 'error');
+        return;
+      }
+      const lista = state.catalogos[key];
+      if (lista.some(x => x.etiqueta.toLowerCase() === txt.toLowerCase())) {
+        showToast('Esa opción ya existe.', 'error');
+        return;
+      }
+      const orden = lista.reduce((m, x) => Math.max(m, x.orden), 0) + 1;
+      lista.push({ id: uid(), etiqueta: txt, orden, activo: true });
+      auditar('cambio_catalogo', '', `${key}: + ${txt}`, 'Nueva opción');
+      saveState();
+      showToast('Opción agregada', 'success');
+      render();
     }
 
     function addJob() {
@@ -2012,6 +2546,160 @@
 
     // Iniciar app
     window.onload = render;
+  </script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script>
+    // =========================================================================
+    // FIREBASE: turnos y empleados compartidos entre dispositivos
+    // =========================================================================
+    firebase.initializeApp({
+      apiKey: "AIzaSyBpjxqynuMAlcWO8IVeragB5jrBw0uHkHU",
+      authDomain: "controlapp-232e0.firebaseapp.com",
+      projectId: "controlapp-232e0",
+      storageBucket: "controlapp-232e0.firebasestorage.app",
+      messagingSenderId: "215782993506",
+      appId: "1:215782993506:web:1622229be2ea277eab2b3b"
+    });
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+    const serverNow = () => firebase.firestore.FieldValue.serverTimestamp();
+    let fbListo = false, fbUser = null, unsubs = [];
+
+    const horaBogota = (ts) => ts ? ts.toDate().toLocaleTimeString('en-GB', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false }) : null;
+    const errorNube = (e) => { console.error(e); showToast('No se pudo guardar o leer en la nube. Revisa internet y las reglas de Firestore.', 'error'); };
+
+    // Pantalla para conectar el dispositivo (una sola vez por equipo)
+    const renderApp = render;
+    render = function () {
+      if (fbUser) return renderApp();
+      document.getElementById('app').innerHTML = !fbListo
+        ? '<div class="min-h-screen flex items-center justify-center text-slate-500">Conectando…</div>'
+        : `<div class="min-h-screen flex items-center justify-center p-4">
+            <form onsubmit="conectarDispositivo(event)" class="w-full max-w-sm bg-white rounded-2xl border shadow p-6 space-y-3">
+              <h2 class="font-bold text-lg text-[#0F2557]">Conectar este dispositivo</h2>
+              <p class="text-xs text-slate-500">Se hace una sola vez, con la cuenta del negocio. La escribe el administrador.</p>
+              <input id="fb-email" type="email" required placeholder="Correo del negocio" class="w-full border rounded-xl p-3 text-sm" />
+              <input id="fb-pass" type="password" required placeholder="Contraseña" class="w-full border rounded-xl p-3 text-sm" />
+              <button class="w-full py-3 rounded-xl bg-[#0F2557] text-white font-semibold">Conectar</button>
+            </form>
+          </div>`;
+    };
+    window.onload = () => render();
+
+    function conectarDispositivo(e) {
+      e.preventDefault();
+      auth.signInWithEmailAndPassword(document.getElementById('fb-email').value.trim(), document.getElementById('fb-pass').value)
+        .catch(() => showToast('Correo o contraseña incorrectos.', 'error'));
+    }
+
+    // Empleados y cargos
+    function subirEmpleados() {
+      return db.doc('config/empleados').set({
+        employees: state.employees,
+        jobTitles: state.settings.jobTitles,
+        rolesList: state.settings.rolesList
+      }).catch(errorNube);
+    }
+    ['saveEmployeeModal', 'deleteEmployee', 'addJob'].forEach(nombre => {
+      const original = window[nombre];
+      window[nombre] = function (...args) {
+        const antes = JSON.stringify([state.employees, state.settings.jobTitles]);
+        original(...args);
+        if (antes !== JSON.stringify([state.employees, state.settings.jobTitles])) subirEmpleados();
+      };
+    });
+
+    function escuchar() {
+      unsubs.push(db.doc('config/empleados').onSnapshot(snap => {
+        if (!snap.exists) {
+          if (!snap.metadata.fromCache) subirEmpleados(); // el primer equipo sube su lista
+          return;
+        }
+        const d = snap.data();
+        if (JSON.stringify(d.employees) === JSON.stringify(state.employees)) return;
+        state.employees = d.employees;
+        state.settings.jobTitles = d.jobTitles;
+        state.settings.rolesList = d.rolesList;
+        state.employees.forEach(emp => ensureEmployeePayrollEntry(emp));
+        saveState();
+        render();
+      }, errorNube));
+
+      unsubs.push(db.collection('turnos').where('date', '==', todayStr()).onSnapshot(qs => {
+        state.attendance = qs.docs.map(doc => {
+          const d = doc.data({ serverTimestamps: 'estimate' });
+          const checkOut = d.checkOut || horaBogota(d.salidaTs);
+          return { id: doc.id, empId: d.empId, date: d.date, checkIn: d.checkIn || horaBogota(d.entradaTs), checkOut, status: checkOut ? 'Finalizado' : 'En turno', note: '' };
+        }).sort((a, b) => a.checkIn.localeCompare(b.checkIn));
+        saveState();
+        if (state.session && state.activeTab === 'asistencia') render();
+      }, errorNube));
+    }
+
+    auth.onAuthStateChanged(user => {
+      unsubs.forEach(u => u()); unsubs = [];
+      fbListo = true;
+      fbUser = user;
+      if (user) escuchar();
+      render();
+    });
+
+    // Crea el turno SOLO si no existe: la hora de entrada nunca se sobrescribe
+    function crearTurno(emp, id) {
+      const ref = db.collection('turnos').doc(id);
+      return db.runTransaction(async tx => {
+        const snap = await tx.get(ref);
+        if (snap.exists) return false;
+        tx.set(ref, { empId: emp.id, nombre: emp.name, date: todayStr(), entradaTs: serverNow(), salidaTs: null, checkIn: null, checkOut: null });
+        return true;
+      }).then(async creado => {
+        const d = (await ref.get()).data({ serverTimestamps: 'estimate' });
+        const hora = d.checkIn || horaBogota(d.entradaTs);
+        notice = creado
+          ? { type: 'success', msg: `Acabas de entrar al turno, ${emp.name}. Hora de entrada: ${hora}.` }
+          : { type: 'info', msg: `Tu hora de entrada de hoy es ${hora}.` };
+        render();
+      }).catch(errorNube);
+    }
+
+    registerShiftEntry = function (emp) {
+      notice = null;
+      if (emp.role !== 'Admin') crearTurno(emp, `${emp.id}_${todayStr()}`);
+    };
+
+    markAttendance = function (empId) {
+      const abierto = state.attendance.find(a => a.empId === empId && !a.checkOut);
+      if (abierto) {
+        db.collection('turnos').doc(abierto.id).update({ salidaTs: serverNow() })
+          .then(() => showToast('Turno cerrado correctamente', 'info')).catch(errorNube);
+        return;
+      }
+      const emp = state.employees.find(e => e.id === empId);
+      const n = state.attendance.filter(a => a.empId === empId).length;
+      crearTurno(emp, `${empId}_${todayStr()}${n ? '_' + (n + 1) : ''}`);
+    };
+
+    closeAllShifts = function () {
+      const abiertos = state.attendance.filter(a => !a.checkOut);
+      if (!abiertos.length) return showToast('No hay turnos abiertos para cerrar.', 'info');
+      const batch = db.batch();
+      abiertos.forEach(a => batch.update(db.collection('turnos').doc(a.id), { salidaTs: serverNow() }));
+      batch.commit().then(() => showToast(`Turno terminado para ${abiertos.length} persona(s).`, 'success')).catch(errorNube);
+    };
+
+    const editarLocal = guardarEdicionHoras;
+    guardarEdicionHoras = function (id) {
+      const total = state.auditoria.length;
+      editarLocal(id);
+      if (state.auditoria.length === total) return; // no hubo cambio válido
+      const a = state.attendance.find(x => x.id === id);
+      const batch = db.batch();
+      batch.update(db.collection('turnos').doc(id), { checkIn: a.checkIn, checkOut: a.checkOut, ...(a.checkOut ? {} : { salidaTs: null }) });
+      batch.set(db.collection('auditoria').doc(), { ...state.auditoria[0], timestamp: serverNow() });
+      batch.commit().catch(errorNube);
+    };
   </script>
 </body>
 </html>
