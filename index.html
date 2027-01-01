@@ -288,6 +288,7 @@
       } catch (e) {
         console.warn('No se pudo guardar en localStorage:', e);
       }
+      if (typeof subirEstado === 'function') subirEstado();
     }
 
     function loadState() {
@@ -3271,8 +3272,14 @@
         state.settings.jobTitles = d.jobTitles;
         state.settings.rolesList = d.rolesList;
         state.employees.forEach(emp => ensureEmployeePayrollEntry(emp));
-        saveState();
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, session: null, sidebarOpen: false })); } catch (e) {}
         render();
+      }, errorNube));
+
+      unsubs.push(db.doc('negocio/estado').onSnapshot(snap => {
+        if (snap.metadata.hasPendingWrites) return;
+        if (!snap.exists) { if (!snap.metadata.fromCache) subirEstado(); return; }
+        aplicarEstadoRemoto(snap.data());
       }, errorNube));
 
       unsubs.push(db.collection('turnos').where('date', '==', todayStr()).onSnapshot(qs => {
@@ -3281,9 +3288,55 @@
           const checkOut = d.checkOut || horaBogota(d.salidaTs);
           return { id: doc.id, empId: d.empId, date: d.date, checkIn: d.checkIn || horaBogota(d.entradaTs), checkOut, status: checkOut ? 'Finalizado' : 'En turno', note: '' };
         }).sort((a, b) => a.checkIn.localeCompare(b.checkIn));
-        saveState();
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, session: null, sidebarOpen: false })); } catch (e) {}
         if (state.session && state.activeTab === 'asistencia') render();
       }, errorNube));
+    }
+
+
+    // =========================================================================
+    // ESTADO COMPARTIDO: todo el negocio vive en Firestore (negocio/estado).
+    // Los turnos y la lista de empleados tienen sus propias colecciones.
+    // =========================================================================
+    const ESTADO_LOCAL = ['session', 'sidebarOpen', 'activeTab', 'cashDraft', 'firebaseConfigText', 'employees', 'attendance'];
+    let ultimoSubido = null;
+
+    // Ordena las claves para poder comparar dos estados aunque Firestore los devuelva en otro orden
+    function canon(x) {
+      if (Array.isArray(x)) return x.map(canon);
+      if (x && typeof x === 'object') return Object.keys(x).sort().reduce((o, k) => (o[k] = canon(x[k]), o), {});
+      return x;
+    }
+
+    function estadoParaNube() {
+      const copia = {};
+      Object.keys(state).forEach(k => { if (!ESTADO_LOCAL.includes(k)) copia[k] = state[k]; });
+      const { jobTitles, rolesList, ...settingsResto } = state.settings;
+      copia.settings = settingsResto;
+      return JSON.parse(JSON.stringify(copia));
+    }
+
+    let subirTimer = null;
+    function subirEstado() {
+      clearTimeout(subirTimer);
+      subirTimer = setTimeout(() => {
+        subirTimer = null;
+        const datos = estadoParaNube();
+        ultimoSubido = JSON.stringify(canon(datos));
+        db.doc('negocio/estado').set(datos).catch(errorNube);
+      }, 300);
+    }
+
+    function aplicarEstadoRemoto(d) {
+      if (JSON.stringify(canon(d)) === ultimoSubido) return; // es eco de lo que acabo de guardar
+      if (subirTimer) return; // hay cambios locales sin subir: primero se suben
+      const local = {};
+      ESTADO_LOCAL.forEach(k => { local[k] = state[k]; });
+      const { jobTitles, rolesList } = state.settings;
+      state = { ...state, ...d, ...local, settings: { ...state.settings, ...(d.settings || {}), jobTitles, rolesList } };
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, session: null, sidebarOpen: false })); } catch (e) {}
+      // No se redibuja si hay un formulario abierto, para no borrar lo que se está escribiendo
+      if (state.session && !document.getElementById('modal-container').innerHTML.trim()) render();
     }
 
     auth.onAuthStateChanged(user => {
