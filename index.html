@@ -184,10 +184,10 @@
       inventory: {
         tab: 'ventas',
         products: [
-          { id: 'p1', name: 'Coca-Cola 400ml', category: 'Bebidas', stock: 18, minStock: 24, soldToday: 12, physical: 17 },
-          { id: 'p2', name: 'Agua sin gas', category: 'Bebidas', stock: 30, minStock: 15, soldToday: 8, physical: 30 },
-          { id: 'p3', name: 'Pechuga de pollo (kg)', category: 'Cocina', stock: 4, minStock: 8, soldToday: 3, physical: 4 },
-          { id: 'p4', name: 'Pan hamburguesa (paq)', category: 'Cocina', stock: 5, minStock: 10, soldToday: 4, physical: 5 }
+          { id: 'p1', name: 'Coca-Cola 400ml', category: 'Bebidas', stock: 0, minStock: 24, soldToday: 0, physical: null },
+          { id: 'p2', name: 'Agua sin gas', category: 'Bebidas', stock: 0, minStock: 15, soldToday: 0, physical: null },
+          { id: 'p3', name: 'Pechuga de pollo (kg)', category: 'Cocina', stock: 0, minStock: 8, soldToday: 0, physical: null },
+          { id: 'p4', name: 'Pan hamburguesa (paq)', category: 'Cocina', stock: 0, minStock: 10, soldToday: 0, physical: null }
         ],
         cleaningBodega: [
           { id: 'cl1', date: todayStr(), item: 'Jabón líquido industrial (L)', type: 'Salida', qty: 2, by: 'Cristian' },
@@ -205,6 +205,12 @@
       cashierCloses: [],
       cashDraft: { pagos: [], denoms: {}, ventas: {}, posTransf: '', gastos: [], baseCierre: '' },
       auditoria: [],
+      cuentas: [
+        { id: 'cta_efectivo', nombre: 'Efectivo', tipo: 'efectivo', saldoInicial: 0, activa: true },
+        { id: 'cta_bancolombia', nombre: 'Bancolombia', tipo: 'banco', saldoInicial: 0, activa: true }
+      ],
+      movimientosCuentas: [],
+      movInventario: [],
       aperturas: [],
       cocinaPedidos: [],
       cocinaCalendario: [],
@@ -324,7 +330,7 @@
     }
 
     const ROLE_TABS = {
-      Admin: ['nomina', 'asistencia', 'checklist', 'inventario', 'pedidos', 'cajero', 'facturas', 'contable', 'novedades', 'cocina', 'ajustes'],
+      Admin: ['nomina', 'asistencia', 'checklist', 'inventario', 'pedidos', 'cajero', 'facturas', 'contable', 'novedades', 'cocina', 'finanzas', 'ajustes'],
       Cajero: ['asistencia', 'checklist', 'cajero', 'facturas', 'inventario', 'novedades'],
       Encargado: ['asistencia', 'checklist', 'inventario', 'pedidos', 'facturas', 'novedades'],
       Empleado: ['perfil', 'asistencia', 'checklist', 'novedades'],
@@ -343,6 +349,7 @@
       contable: { label: 'Contable', icon: '📊' },
       novedades: { label: 'Novedades', icon: '⚠️' },
       cocina: { label: 'Cocina', icon: '👨‍🍳' },
+      finanzas: { label: 'Finanzas', icon: '💼' },
       ajustes: { label: 'Ajustes', icon: '⚙️' }
     };
 
@@ -593,6 +600,7 @@
         case 'contable': return renderContable();
         case 'novedades': return renderNovedades(user);
         case 'cocina': return renderCocina(user);
+        case 'finanzas': return renderFinanzas(user);
         case 'ajustes': return renderAjustes();
         default: return renderNomina();
       }
@@ -1194,50 +1202,44 @@
     // =========================================================================
     // 4. CONTROL DE INVENTARIO
     // =========================================================================
+    // INVENTARIO: stock teórico = stock base + entradas (facturas) - salidas (cierres)
+    // El conteo físico se compara contra el teórico; los faltantes generan novedad.
+    // =========================================================================
+    function stockTeorico(p) {
+      return state.movInventario
+        .filter(m => m.productoId === p.id)
+        .reduce((s, m) => s + (m.tipo === 'entrada' ? Number(m.cantidad) : -Number(m.cantidad)), Number(p.stock) || 0);
+    }
+
+    function vendidoHoy(p) {
+      return state.movInventario
+        .filter(m => m.productoId === p.id && m.tipo === 'salida' && m.fecha === todayStr())
+        .reduce((s, m) => s + Number(m.cantidad), 0);
+    }
+
+    function estadoConteo(p) {
+      if (p.physical === null || p.physical === undefined || p.physical === '') return { txt: 'Sin conteo', clase: 'bg-slate-100 text-slate-600' };
+      const dif = Number(p.physical) - stockTeorico(p);
+      if (dif === 0) return { txt: 'Cuadra', clase: 'bg-emerald-100 text-emerald-700' };
+      if (dif < 0) return { txt: `Faltan ${-dif}`, clase: 'bg-rose-100 text-rose-700' };
+      return { txt: `Sobran ${dif}`, clase: 'bg-amber-100 text-amber-800' };
+    }
+
     function renderInventario(user) {
       const t = state.inventory.tab;
-      return `
-        <div class="space-y-4">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 class="text-2xl font-bold text-slate-900">Control de Inventario</h2>
-              <p class="text-sm text-slate-500">Venta diaria, bodega de limpieza y recepción de pedidos</p>
-            </div>
-            <div class="bg-white border rounded-xl p-1 flex text-xs font-semibold">
-              <button onclick="state.inventory.tab='ventas'; render()" class="px-3 py-1.5 rounded-lg ${t==='ventas'?'bg-[#0F2557] text-white':'text-slate-600'}">Venta diaria</button>
-              <button onclick="state.inventory.tab='limpieza'; render()" class="px-3 py-1.5 rounded-lg ${t==='limpieza'?'bg-[#0F2557] text-white':'text-slate-600'}">Bodega limpieza</button>
-              <button onclick="state.inventory.tab='recepcion'; render()" class="px-3 py-1.5 rounded-lg ${t==='recepcion'?'bg-[#0F2557] text-white':'text-slate-600'}">Recepción pedido</button>
-            </div>
-          </div>
+      const tabs = `
+        <div class="bg-white border rounded-xl p-1 flex text-xs font-semibold">
+          <button onclick="state.inventory.tab='ventas'; render()" class="px-3 py-1.5 rounded-lg ${t==='ventas'?'bg-[#0F2557] text-white':'text-slate-600'}">Inventario</button>
+          <button onclick="state.inventory.tab='limpieza'; render()" class="px-3 py-1.5 rounded-lg ${t==='limpieza'?'bg-[#0F2557] text-white':'text-slate-600'}">Bodega limpieza</button>
+          <button onclick="state.inventory.tab='recepcion'; render()" class="px-3 py-1.5 rounded-lg ${t==='recepcion'?'bg-[#0F2557] text-white':'text-slate-600'}">Facturas recibidas</button>
+        </div>`;
 
-          ${t === 'ventas' ? `
-            <div class="bg-white rounded-2xl border overflow-hidden">
-              <div class="overflow-x-auto">
-                <table class="w-full text-sm text-left">
-                  <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
-                    <tr><th class="px-5 py-3">Producto</th><th class="px-4 py-3">Stock Teórico</th><th class="px-4 py-3">Vendido Hoy</th><th class="px-4 py-3">Físico</th><th class="px-4 py-3">Estado</th></tr>
-                  </thead>
-                  <tbody class="divide-y">
-                    ${state.inventory.products.map(p => {
-                      const low = p.stock <= p.minStock;
-                      const diff = p.physical - p.stock;
-                      return `
-                        <tr>
-                          <td class="px-5 py-3 font-semibold">${p.name}</td>
-                          <td class="px-4 py-3">${p.stock}</td>
-                          <td class="px-4 py-3"><input type="number" value="${p.soldToday}" onchange="updateInvSold('${p.id}', this.value)" class="w-20 border rounded-lg px-2 py-1 text-xs" /></td>
-                          <td class="px-4 py-3"><input type="number" value="${p.physical}" onchange="updateInvPhys('${p.id}', this.value)" class="w-20 border rounded-lg px-2 py-1 text-xs" /></td>
-                          <td class="px-4 py-3">
-                            ${low ? '<span class="px-2 py-0.5 bg-rose-100 text-rose-700 rounded-full text-xs font-bold">Stock bajo</span>' : '<span class="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-xs font-bold">OK</span>'}
-                            ${diff !== 0 ? `<span class="ml-1 text-xs text-amber-700 font-semibold">(Var: ${diff})</span>` : ''}
-                          </td>
-                        </tr>`;
-                    }).join('')}
-                  </tbody>
-                </table>
-              </div>
+      if (t === 'limpieza') {
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div><h2 class="text-2xl font-bold text-slate-900">Control de Inventario</h2></div>${tabs}
             </div>
-          ` : t === 'limpieza' ? `
             <div class="bg-white rounded-2xl border p-5 space-y-4">
               <div class="flex justify-between items-center">
                 <h3 class="font-bold text-slate-800">Movimientos Bodega de Limpieza</h3>
@@ -1251,24 +1253,104 @@
                   </div>`).join('')}
               </div>
             </div>
-          ` : `
-            <div class="bg-white rounded-2xl border p-5 space-y-3">
-              <h3 class="font-bold text-slate-800">Recepción de Pedidos en Bodega</h3>
-              <div class="divide-y">
-                ${state.inventory.receptions.map(r => `
-                  <div class="py-3 flex justify-between items-center text-sm">
-                    <div><div class="font-semibold">${r.item} (${r.supplier})</div><div class="text-xs text-slate-500">${r.date} · Recibido por ${r.by}</div></div>
-                    <span class="font-bold text-[#0F2557]">${r.qty} und</span>
-                  </div>`).join('')}
-              </div>
+          </div>`;
+      }
+
+      if (t === 'recepcion') {
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div><h2 class="text-2xl font-bold text-slate-900">Control de Inventario</h2></div>${tabs}
             </div>
-          `}
-        </div>
-      `;
+            <div class="bg-white rounded-2xl border divide-y">
+              ${state.movInventario.filter(m => m.origen === 'factura').length === 0 ? '<p class="p-4 text-xs text-slate-400">Aún no hay entradas por factura.</p>' : ''}
+              ${state.movInventario.filter(m => m.origen === 'factura').map(m => {
+                const p = state.inventory.products.find(x => x.id === m.productoId);
+                const f = state.invoices.find(x => x.id === m.ref);
+                return `<div class="p-4 flex justify-between items-center text-sm">
+                  <div><div class="font-semibold">${p?.name || '—'}</div><div class="text-xs text-slate-500">${m.fecha} · ${f?.supplier || 'Factura'}</div></div>
+                  <span class="font-bold text-emerald-700">+${m.cantidad}</span></div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }
+
+      const filas = state.inventory.products.map(p => {
+        const teo = stockTeorico(p);
+        const est = estadoConteo(p);
+        return `
+          <tr>
+            <td class="px-5 py-3 font-semibold">${p.name}</td>
+            <td class="px-4 py-3 text-center">
+              <span class="font-bold">${teo}</span>
+              <div class="text-[10px] text-slate-400">mín: <input type="number" min="0" value="${p.minStock}" onchange="updateMinStock('${p.id}', this.value)" class="w-14 border rounded px-1 text-center" /></div>
+            </td>
+            <td class="px-4 py-3 text-center">${vendidoHoy(p)}</td>
+            <td class="px-4 py-3 text-center"><input id="cf-${p.id}" type="number" min="0" value="${p.physical ?? ''}" class="w-24 border rounded-lg px-2 py-1 text-center" /></td>
+            <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-bold ${est.clase}">${est.txt}</span></td>
+          </tr>`;
+      }).join('');
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-2xl font-bold text-slate-900">Control de Inventario</h2>
+              <p class="text-sm text-slate-500">Teórico = lo que entró por facturas menos lo vendido en los cierres. Cuenta lo físico y compara.</p>
+            </div>
+            ${tabs}
+          </div>
+
+          <div class="bg-white rounded-2xl border overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm text-left">
+                <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
+                  <tr>
+                    <th class="px-5 py-3">Producto</th>
+                    <th class="px-4 py-3 text-center">Stock teórico</th>
+                    <th class="px-4 py-3 text-center">Vendido hoy</th>
+                    <th class="px-4 py-3 text-center">Conteo físico</th>
+                    <th class="px-4 py-3">Diferencia</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y">
+                  ${filas || '<tr><td colspan="5" class="px-5 py-4 text-xs text-slate-400">No hay productos. Se crean al registrar una factura.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+            <div class="p-4 flex justify-end border-t">
+              <button onclick="guardarConteoFisico()" class="px-5 py-2.5 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">💾 Guardar conteo físico</button>
+            </div>
+          </div>
+        </div>`;
     }
 
-    function updateInvSold(id, v) { const p = state.inventory.products.find(x => x.id === id); if (p) { p.soldToday = Number(v)||0; saveState(); render(); } }
-    function updateInvPhys(id, v) { const p = state.inventory.products.find(x => x.id === id); if (p) { p.physical = Number(v)||0; saveState(); render(); } }
+    function updateMinStock(id, v) {
+      const p = state.inventory.products.find(x => x.id === id);
+      if (p) { p.minStock = Number(v) || 0; saveState(); render(); }
+    }
+
+    // Guarda el conteo, registra auditoría y crea novedad por cada faltante
+    function guardarConteoFisico() {
+      const faltantes = [];
+      state.inventory.products.forEach(p => {
+        const inp = document.getElementById(`cf-${p.id}`);
+        if (inp && inp.value !== '') p.physical = Number(inp.value);
+      });
+      state.inventory.products.forEach(p => {
+        if (p.physical === null || p.physical === undefined) return;
+        const teo = stockTeorico(p);
+        const dif = Number(p.physical) - teo;
+        if (dif < 0) faltantes.push(`${p.name}: faltan ${-dif} (teórico ${teo}, físico ${p.physical})`);
+      });
+      auditar('conteo_inventario', '', faltantes.length ? faltantes.join(' | ') : 'sin faltantes', 'Conteo físico');
+      faltantes.forEach(txt => {
+        state.incidents.unshift({ id: uid(), date: todayStr(), category: 'Inventario', desc: txt, by: getCurrentUser().name, status: 'Abierta', photoUrl: '' });
+      });
+      saveState();
+      showToast(faltantes.length ? `Conteo guardado. ${faltantes.length} faltante(s) quedaron como novedad.` : 'Conteo guardado. Todo cuadra.', faltantes.length ? 'warning' : 'success');
+      render();
+    }
 
     function openAddCleaningModal() {
       openModal(`
@@ -1299,9 +1381,219 @@
     }
 
     // =========================================================================
-    // 5. LISTA DE PEDIDOS
+    // FACTURAS: productos, cantidad, valor unitario e IVA. Al guardar suman al inventario.
     // =========================================================================
+    function calcFactura(items) {
+      const sub = items.reduce((s, i) => s + (Number(i.cantidad) || 0) * (Number(i.valor) || 0), 0);
+      const iva = items.reduce((s, i) => s + (i.iva ? (Number(i.cantidad) || 0) * (Number(i.valor) || 0) * 0.19 : 0), 0);
+      return { sub, iva, total: sub + iva };
+    }
+
+    function renderFacturas(user) {
+      return `
+        <div class="space-y-4">
+          <div class="flex justify-between items-center gap-3">
+            <div>
+              <h2 class="text-2xl font-bold text-slate-900">Facturas</h2>
+              <p class="text-sm text-slate-500">Cada factura guarda productos, cantidad, valor y si tiene IVA. Al guardarla, las cantidades suben al inventario.</p>
+            </div>
+            <button onclick="openFacturaForm()" class="px-4 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">+ Subir Factura</button>
+          </div>
+          <div class="bg-white rounded-2xl border divide-y">
+            ${state.invoices.length === 0 ? '<p class="p-4 text-xs text-slate-400">No hay facturas.</p>' : ''}
+            ${state.invoices.map(i => `
+              <div class="p-4 space-y-2">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div class="font-bold text-sm">${i.supplier} — <span class="text-[#0F2557]">${fmtCOP(i.value)}</span></div>
+                    <div class="text-xs text-slate-500">${i.date} · ${i.paymentMethod}${i.items?.length ? ` · ${i.items.length} producto(s)` : ' · sin detalle de productos'}</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold ${i.confirmed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">${i.confirmed ? 'Confirmada por Admin' : 'Pendiente Admin'}</span>
+                    ${(user.role === 'Admin' || user.role === 'Cajero') ? `<button onclick="openEditFacturaModal('${i.id}')" class="px-3 py-1 border rounded-lg text-xs font-semibold">Editar</button>` : ''}
+                    ${user.role === 'Admin' && !i.confirmed ? `<button onclick="confirmInvoice('${i.id}')" class="px-3 py-1 bg-emerald-600 text-white rounded-lg text-xs font-semibold">Confirmar</button>` : ''}
+                  </div>
+                </div>
+                ${i.items?.length ? `<div class="text-xs text-slate-600">${i.items.map(it => `${it.cantidad} × ${it.nombre} a ${fmtCOP(it.valorUnitario)}${it.iva ? ' + IVA' : ''}`).join(' · ')}</div>` : ''}
+              </div>`).join('')}
+          </div>
+        </div>`;
+    }
+
+    function confirmInvoice(id) {
+      const i = state.invoices.find(x => x.id === id);
+      if (i) { i.confirmed = true; saveState(); showToast('Factura confirmada', 'success'); render(); }
+    }
+
+    function openFacturaForm(id = null) {
+      const f = id ? state.invoices.find(x => x.id === id) : null;
+      if (id && !f) return;
+      const items = f && f.items?.length
+        ? f.items.map(it => ({ nombre: it.nombre, cantidad: it.cantidad, valor: it.valorUnitario, iva: !!it.iva }))
+        : [{ nombre: '', cantidad: '', valor: '', iva: false }];
+      state.facturaTmp = { id: f ? f.id : null, proveedor: f ? f.supplier : '', pago: f ? f.paymentMethod : 'Ya pagada (Banco)', items };
+      dibujarFactura();
+    }
+
+    function openEditFacturaModal(id) { openFacturaForm(id); }
+
+    function dibujarFactura() {
+      const t = state.facturaTmp;
+      const tot = calcFactura(t.items);
+      const editando = !!t.id;
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex justify-between items-center border-b pb-3">
+            <h3 class="font-bold text-lg text-[#0F2557]">${editando ? 'Editar factura' : 'Registrar factura'}</h3>
+            <button onclick="cerrarFactura()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <datalist id="dl-productos">${state.inventory.products.map(p => `<option value="${p.name}"></option>`).join('')}</datalist>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <input id="fi-prov" value="${t.proveedor}" placeholder="Proveedor" oninput="recalcFactura()" class="border rounded-xl p-2.5" />
+            <select id="fi-pago" onchange="recalcFactura()" class="border rounded-xl p-2.5">
+              <option ${t.pago === 'Ya pagada (Banco)' ? 'selected' : ''}>Ya pagada (Banco)</option>
+              <option ${t.pago === 'Pagada de caja' ? 'selected' : ''}>Pagada de caja</option>
+            </select>
+          </div>
+          <div class="space-y-2">
+            <div class="grid grid-cols-12 gap-2 text-xs font-semibold text-slate-500 px-1">
+              <span class="col-span-4">Producto</span><span class="col-span-2">Cantidad</span><span class="col-span-2">Valor unitario</span><span class="col-span-2">IVA 19%</span><span class="col-span-2"></span>
+            </div>
+            ${t.items.map((it, i) => `
+              <div class="grid grid-cols-12 gap-2 items-center text-sm">
+                <input id="fi-nom-${i}" list="dl-productos" value="${it.nombre}" placeholder="Producto" oninput="recalcFactura()" class="col-span-4 border rounded-lg p-2" />
+                <input id="fi-cant-${i}" type="number" min="0" value="${it.cantidad}" oninput="recalcFactura()" class="col-span-2 border rounded-lg p-2" />
+                <input id="fi-val-${i}" type="number" min="0" value="${it.valor}" oninput="recalcFactura()" class="col-span-2 border rounded-lg p-2" />
+                <label class="col-span-2 flex items-center gap-1 text-xs"><input id="fi-iva-${i}" type="checkbox" ${it.iva ? 'checked' : ''} onchange="recalcFactura()" /> Sí</label>
+                <button onclick="quitarFilaFactura(${i})" class="col-span-2 text-rose-600 text-xs font-bold">Quitar</button>
+              </div>`).join('')}
+            <button onclick="agregarFilaFactura()" class="text-xs font-semibold text-[#0F2557]">+ Agregar producto</button>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-3 text-sm space-y-1">
+            <div class="flex justify-between"><span>Subtotal</span><strong id="fi-sub">${fmtCOP(tot.sub)}</strong></div>
+            <div class="flex justify-between"><span>IVA</span><strong id="fi-iva">${fmtCOP(tot.iva)}</strong></div>
+            <div class="flex justify-between text-base"><span>Total factura</span><strong id="fi-total" class="text-[#0F2557]">${fmtCOP(tot.total)}</strong></div>
+          </div>
+          ${editando ? `<input id="fi-motivo" placeholder="Motivo del cambio (obligatorio)" class="w-full border rounded-xl p-2.5 text-sm" />` : ''}
+          <div class="flex justify-end gap-2">
+            <button onclick="cerrarFactura()" class="px-4 py-2 border rounded-xl text-sm">Cancelar</button>
+            <button onclick="guardarFacturaForm()" class="px-5 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar factura</button>
+          </div>
+        </div>`);
+    }
+
+    // Lee lo escrito en el formulario antes de redibujarlo
+    function leerFacturaForm() {
+      const t = state.facturaTmp;
+      if (!t) return;
+      t.proveedor = document.getElementById('fi-prov').value;
+      t.pago = document.getElementById('fi-pago').value;
+      t.items = t.items.map((_, i) => ({
+        nombre: document.getElementById(`fi-nom-${i}`).value.trim(),
+        cantidad: Number(document.getElementById(`fi-cant-${i}`).value) || 0,
+        valor: Number(document.getElementById(`fi-val-${i}`).value) || 0,
+        iva: document.getElementById(`fi-iva-${i}`).checked
+      }));
+    }
+
+    function recalcFactura() {
+      leerFacturaForm();
+      const tot = calcFactura(state.facturaTmp.items);
+      document.getElementById('fi-sub').textContent = fmtCOP(tot.sub);
+      document.getElementById('fi-iva').textContent = fmtCOP(tot.iva);
+      document.getElementById('fi-total').textContent = fmtCOP(tot.total);
+    }
+
+    function agregarFilaFactura() {
+      leerFacturaForm();
+      state.facturaTmp.items.push({ nombre: '', cantidad: '', valor: '', iva: false });
+      dibujarFactura();
+    }
+
+    function quitarFilaFactura(i) {
+      leerFacturaForm();
+      state.facturaTmp.items.splice(i, 1);
+      if (!state.facturaTmp.items.length) state.facturaTmp.items.push({ nombre: '', cantidad: '', valor: '', iva: false });
+      dibujarFactura();
+    }
+
+    function cerrarFactura() {
+      state.facturaTmp = null;
+      closeModal();
+    }
+
+    function resumenFactura(f) {
+      const items = (f.items || []).map(i => `${i.cantidad} ${i.nombre}`).join(', ') || 'sin productos';
+      return `${f.supplier} ${fmtCOP(f.value)} (${items})`;
+    }
+
+    function guardarFacturaForm() {
+      leerFacturaForm();
+      const t = state.facturaTmp;
+      const items = t.items.filter(i => i.nombre);
+      if (!t.proveedor.trim()) { showToast('Escribe el proveedor.', 'error'); return; }
+      if (!items.length) { showToast('Agrega al menos un producto.', 'error'); return; }
+      if (items.some(i => !i.cantidad || i.cantidad <= 0 || i.valor < 0)) { showToast('Revisa la cantidad y el valor de cada producto.', 'error'); return; }
+
+      let motivo = '';
+      if (t.id) {
+        motivo = document.getElementById('fi-motivo').value.trim();
+        if (!motivo) { showToast('Escribe el motivo del cambio.', 'error'); return; }
+      }
+
+      // Resuelve cada producto: si no existe en el inventario, se crea
+      const itemsFinal = items.map(i => {
+        let p = state.inventory.products.find(x => x.name.toLowerCase() === i.nombre.toLowerCase());
+        if (!p) {
+          p = { id: 'p_' + uid(), name: i.nombre, category: 'General', stock: 0, minStock: 0, soldToday: 0, physical: null };
+          state.inventory.products.push(p);
+        }
+        const subtotal = i.cantidad * i.valor;
+        return { productoId: p.id, nombre: p.name, cantidad: i.cantidad, valorUnitario: i.valor, iva: i.iva, total: subtotal + (i.iva ? subtotal * 0.19 : 0) };
+      });
+      const total = itemsFinal.reduce((s, i) => s + i.total, 0);
+
+      let factura;
+      if (t.id) {
+        factura = state.invoices.find(x => x.id === t.id);
+        const anterior = resumenFactura(factura);
+        // Quita las entradas anteriores de esta factura y vuelve a aplicar las nuevas
+        state.movInventario = state.movInventario.filter(m => m.ref !== factura.id);
+        Object.assign(factura, { supplier: t.proveedor.trim(), paymentMethod: t.pago, value: total, items: itemsFinal });
+        auditar('edicion_factura', anterior, resumenFactura(factura), motivo);
+      } else {
+        factura = { id: uid(), date: todayStr(), supplier: t.proveedor.trim(), value: total, paymentMethod: t.pago, confirmed: false, hasPhoto: false, photoUrl: '', items: itemsFinal };
+        state.invoices.unshift(factura);
+      }
+
+      itemsFinal.forEach(i => state.movInventario.unshift({ id: uid(), productoId: i.productoId, tipo: 'entrada', cantidad: i.cantidad, origen: 'factura', ref: factura.id, fecha: factura.date }));
+      state.facturaTmp = null;
+      saveState();
+      closeModal();
+      showToast(t.id ? 'Factura actualizada y auditada' : 'Factura registrada. Inventario actualizado.', 'success');
+      render();
+    }
+
+    // =========================================================================
+    // PEDIDOS: se arman solos con lo que está por debajo del mínimo
+    // =========================================================================
+    function productosBajos() {
+      return state.inventory.products.filter(p => Number(p.minStock) > 0 && stockTeorico(p) <= Number(p.minStock));
+    }
+
+    function syncPedidosAuto() {
+      const bajos = productosBajos();
+      const ids = bajos.map(p => p.id);
+      state.orders = state.orders.filter(o => o.manual || ids.includes(o.productoId));
+      bajos.forEach(p => {
+        if (!state.orders.some(o => o.productoId === p.id)) {
+          state.orders.push({ id: 'auto_' + p.id, name: p.name, productoId: p.id, qty: Math.max(0, Number(p.minStock) * 2 - stockTeorico(p)), unit: 'und', manual: false, order: true });
+        }
+      });
+    }
+
     function renderPedidos() {
+      syncPedidosAuto();
       const selected = state.orders.filter(o => o.order);
       const summaryText = `*LISTA DE PEDIDO - ${state.settings.businessName} (${todayStr()})*\n` +
         selected.map(o => `• ${o.name}: ${o.qty} ${o.unit}`).join('\n');
@@ -1310,7 +1602,7 @@
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 class="text-2xl font-bold text-slate-900">Lista de Pedidos</h2>
-              <p class="text-sm text-slate-500">Días de pedido: <strong>${state.settings.orderDays}</strong></p>
+              <p class="text-sm text-slate-500">Días de pedido: <strong>${state.settings.orderDays}</strong>. Los productos bajo el mínimo entran solos; la cantidad sugerida repone hasta 2 veces el mínimo.</p>
             </div>
             <div class="flex flex-wrap gap-2">
               <a href="https://wa.me/${state.settings.orderWhatsApp}?text=${encodeURIComponent(summaryText)}" target="_blank" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold">📲 Enviar por WhatsApp</a>
@@ -1325,13 +1617,14 @@
           </form>
 
           <div class="bg-white rounded-2xl border divide-y">
+            ${state.orders.length === 0 ? '<p class="p-4 text-xs text-slate-400">No hay productos por pedir.</p>' : ''}
             ${state.orders.map(o => `
               <div class="p-4 flex items-center justify-between gap-3">
                 <label class="flex items-center gap-3 cursor-pointer">
                   <input type="checkbox" ${o.order?'checked':''} onchange="oToggle('${o.id}')" class="w-4 h-4 accent-[#0F2557]" />
                   <div>
                     <div class="font-semibold text-sm">${o.name}</div>
-                    <div class="text-xs text-slate-500">${o.manual ? 'Agregado manual' : 'Sugerido por stock bajo'}</div>
+                    <div class="text-xs text-slate-500">${o.manual ? 'Agregado manual' : 'Bajo el mínimo en inventario'}</div>
                   </div>
                 </label>
                 <div class="flex items-center gap-2">
@@ -1343,6 +1636,7 @@
         </div>
       `;
     }
+
     function oToggle(id) { const o = state.orders.find(x => x.id === id); if (o) { o.order = !o.order; saveState(); render(); } }
     function oQty(id, v) { const o = state.orders.find(x => x.id === id); if (o) { o.qty = Number(v)||0; saveState(); render(); } }
     function addManualOrder(e) {
@@ -1356,7 +1650,7 @@
     // 6. CAJERO (CIERRE DE CAJA)
     // =========================================================================
     const DENOMS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50];
-    const PAGO_TIPOS = ['Transferencia Banco', 'Transferencia POS', 'Datáfono'];
+    const PAGO_TIPOS = ['Transferencia Banco', 'Datáfono'];
 
     function draftTotals() {
       const d = state.cashDraft;
@@ -1374,7 +1668,7 @@
 
     function ventaQty(p) {
       const d = state.cashDraft.ventas || {};
-      return d[p.id] !== undefined ? Number(d[p.id]) : Number(p.soldToday) || 0;
+      return d[p.id] !== undefined ? Number(d[p.id]) : 0;
     }
 
     function totalUnits() {
@@ -1407,6 +1701,7 @@
       if (sub) sub.textContent = fmtCOP(v * state.cashDraft.denoms[v]);
       const tot = document.getElementById('cc-efectivo-total');
       if (tot) tot.textContent = fmtCOP(draftTotals().efectivo);
+      actualizarDifCierre();
     }
 
     function setPosTransf(val) {
@@ -1477,8 +1772,8 @@
             <h3 class="font-bold text-[#0F2557]">Registrar cierre de hoy (${todayStr()})</h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-              <div><label class="text-xs font-semibold text-slate-500">Venta Total POS</label><input id="cc-pos" type="number" required class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div><label class="text-xs font-semibold text-slate-500">Efectivo según POS</label><input id="cc-cpos" type="number" required class="w-full border rounded-xl p-2.5 mt-1" /></div>
+              <div><label class="text-xs font-semibold text-slate-500">Venta Total POS</label><input id="cc-pos" type="number" required value="${d.posTotal ?? ''}" oninput="setCampoCierre('posTotal', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /></div>
+              <div><label class="text-xs font-semibold text-slate-500">Efectivo según POS</label><input id="cc-cpos" type="number" required value="${d.cashPos ?? ''}" oninput="setCampoCierre('cashPos', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /></div>
               <div>
                 <label class="text-xs font-semibold text-slate-500">Transferencias según POS</label>
                 <input id="cc-tpos-pos" type="number" value="${posTransfVal}" oninput="setPosTransf(this.value)" class="w-full border rounded-xl p-2.5 mt-1" />
@@ -1498,8 +1793,7 @@
               <div class="divide-y border rounded-xl px-3">${pagosHtml}</div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 <div class="bg-slate-50 rounded-xl p-2.5">Transferencias Banco: <strong>${fmtCOP(t.tbk)}</strong></div>
-                <div class="bg-slate-50 rounded-xl p-2.5">Transferencias POS: <strong>${fmtCOP(t.tpos)}</strong></div>
-                <div class="bg-slate-50 rounded-xl p-2.5">Datáfono: <strong>${fmtCOP(t.datafono)}</strong></div>
+                                <div class="bg-slate-50 rounded-xl p-2.5">Datáfono: <strong>${fmtCOP(t.datafono)}</strong></div>
               </div>
               <div class="text-xs bg-amber-50 border border-amber-200 rounded-xl p-2.5">
                 Diferencia transferencias (según POS − registradas): <strong id="cc-dif-transf" class="text-amber-800">${fmtCOP(difTransf)}</strong>
@@ -1525,6 +1819,8 @@
             </div>
 
             ${renderGastosSection()}
+
+            <div id="cc-dif-cierre" class="space-y-2">${estadoCierreHtml()}</div>
 
             <div class="flex justify-end">
               <button type="submit" class="px-5 py-2.5 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar Cierre de Caja</button>
@@ -1586,7 +1882,10 @@
       const unidadesVendidas = productosVendidos.reduce((s, p) => s + p.qty, 0);
 
       // Actualiza el "vendido hoy" del inventario con lo que contó el cajero
-      state.inventory.products.forEach(p => { p.soldToday = ventaQty(p); });
+      const cierreRef = 'cierre_' + uid();
+      productosVendidos.forEach(p => {
+        if (p.qty > 0) state.movInventario.unshift({ id: uid(), productoId: p.id, tipo: 'salida', cantidad: p.qty, origen: 'cierre', ref: cierreRef, fecha: todayStr() });
+      });
 
       state.cashierCloses.unshift({
         id: uid(),
@@ -1615,7 +1914,7 @@
         by: getCurrentUser().name
       });
 
-      state.cashDraft = { pagos: [], denoms: {}, ventas: {}, posTransf: '', gastos: [], baseCierre: '' };
+      state.cashDraft = { pagos: [], denoms: {}, ventas: {}, posTransf: '', gastos: [], baseCierre: '', posTotal: '', cashPos: '' };
       saveState();
 
       if (diferenciaCierre !== 0) {
@@ -1623,60 +1922,6 @@
       } else {
         showToast('Cierre de caja guardado y cuadrado.', 'success');
       }
-      render();
-    }
-
-    // =========================================================================
-    // 7. FACTURAS DIARIAS
-    // =========================================================================
-    function renderFacturas(user) {
-      return `
-        <div class="space-y-4">
-          <div class="flex justify-between items-center">
-            <div>
-              <h2 class="text-2xl font-bold text-slate-900">Facturas Diarias</h2>
-              <p class="text-sm text-slate-500">Conciliación entre cajero, banco y confirmación del administrador</p>
-            </div>
-            <button onclick="openNewInvoiceModal()" class="px-4 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">+ Subir Factura</button>
-          </div>
-          <div class="bg-white rounded-2xl border divide-y">
-            ${state.invoices.map(i => `
-              <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <div class="font-bold text-sm">${i.supplier} — <span class="text-[#0F2557]">${fmtCOP(i.value)}</span></div>
-                  <div class="text-xs text-slate-500">${i.date} · ${i.paymentMethod}</div>
-                </div>
-                <div class="flex items-center gap-2">
-                  <span class="px-2.5 py-1 rounded-full text-xs font-bold ${i.confirmed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
-                    ${i.confirmed ? 'Confirmada por Admin' : 'Pendiente Admin'}
-                  </span>
-                  ${user.role === 'Admin' && !i.confirmed ? `<button onclick="confirmInvoice('${i.id}')" class="px-3 py-1 bg-emerald-600 text-white rounded-lg text-xs font-semibold">Confirmar</button>` : ''}
-                </div>
-              </div>`).join('')}
-          </div>
-        </div>
-      `;
-    }
-    function confirmInvoice(id) { const i = state.invoices.find(x => x.id === id); if (i) { i.confirmed = true; saveState(); showToast('Factura confirmada', 'success'); render(); } }
-    function openNewInvoiceModal() {
-      openModal(`
-        <div class="p-6 space-y-4">
-          <h3 class="font-bold text-lg text-[#0F2557]">Registrar Factura Diaria</h3>
-          <input id="inv-sup" placeholder="Proveedor" class="w-full border rounded-xl p-2.5 text-sm" />
-          <input id="inv-val" type="number" placeholder="Valor ($ COP)" class="w-full border rounded-xl p-2.5 text-sm" />
-          <select id="inv-pm" class="w-full border rounded-xl p-2.5 text-sm"><option>Ya pagada (Banco)</option><option>Pagada de caja</option></select>
-          <div class="flex justify-end gap-2">
-            <button onclick="closeModal()" class="px-4 py-2 border rounded-xl text-sm">Cancelar</button>
-            <button onclick="saveNewInvoice()" class="px-5 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar</button>
-          </div>
-        </div>
-      `);
-    }
-    function saveNewInvoice() {
-      state.invoices.unshift({ id: uid(), date: todayStr(), supplier: document.getElementById('inv-sup').value.trim(), value: Number(document.getElementById('inv-val').value), paymentMethod: document.getElementById('inv-pm').value, confirmed: false });
-      saveState();
-      closeModal();
-      showToast('Factura registrada', 'success');
       render();
     }
 
@@ -2128,6 +2373,26 @@
     }
 
     // Validación antes de guardar el cierre
+    function estadoCierreHtml() {
+      const d = state.cashDraft;
+      if (d.cashPos === undefined || d.cashPos === '') {
+        return `<div class="rounded-xl border p-3 text-sm bg-slate-50 text-slate-600">Escribe "Efectivo según POS" para ver si el cierre cuadra.</div>`;
+      }
+      const t = draftTotals();
+      const gastosEf = draftGastos().filter(g => g.metodo === 'Efectivo caja').reduce((s, g) => s + Number(g.monto || 0), 0);
+      const esperado = Number(d.cashPos) - gastosEf;
+      const dif = t.efectivo - esperado;
+      if (dif === 0) {
+        return `<div class="rounded-xl border-2 border-emerald-400 bg-emerald-50 p-3 text-sm text-emerald-800"><strong>CUADRADO</strong> · Esperado ${fmtCOP(esperado)} = contado ${fmtCOP(t.efectivo)}</div>`;
+      }
+      return `<div class="rounded-xl border-2 border-rose-400 bg-rose-50 p-3 text-sm text-rose-800"><strong>DESCUADRADO por ${fmtCOP(Math.abs(dif))} (${dif < 0 ? 'faltan' : 'sobran'})</strong> · Esperado ${fmtCOP(esperado)} · Contado ${fmtCOP(t.efectivo)}${gastosEf ? ` · se descontaron gastos de ${fmtCOP(gastosEf)}` : ''}</div>`;
+    }
+
+    function actualizarDifCierre() {
+      const el = document.getElementById('cc-dif-cierre');
+      if (el) el.innerHTML = estadoCierreHtml();
+    }
+
     function validarCierreCaja() {
       if (!aperturaHoy()) {
         showToast('Registra primero la apertura de caja de hoy.', 'error');
@@ -2279,6 +2544,7 @@
       return `
         <div class="space-y-5">
           ${renderAjustesBase()}
+          ${renderCuentasAjustes()}
           <div class="bg-white rounded-2xl border p-5 space-y-4">
             <h3 class="font-bold text-[#0F2557]">🧩 Desplegables (catálogos)</h3>
             <p class="text-xs text-slate-500">Puedes agregar opciones, cambiar nombre u orden, o desactivarlas. No se borran: las desactivadas dejan de salir en formularios nuevos, pero se conservan en los registros anteriores.</p>
@@ -2358,6 +2624,388 @@
       auditar('cambio_catalogo', '', `${key}: + ${txt}`, 'Nueva opción');
       saveState();
       showToast('Opción agregada', 'success');
+      render();
+    }
+
+    // =========================================================================
+    // CAMPOS DEL CIERRE QUE SE CONSERVAN AL ESCRIBIR
+    // =========================================================================
+    function setCampoCierre(campo, val) {
+      state.cashDraft[campo] = val;
+      saveState();
+      actualizarDifCierre();
+    }
+
+    // =========================================================================
+    // CUENTAS (efectivo, bancos, etc.) — se administran en Ajustes
+    // =========================================================================
+    function cuentasActivas(tipo) {
+      return (state.cuentas || []).filter(c => c.activa && (!tipo || c.tipo === tipo));
+    }
+
+    function cuentaAuto(tipo) {
+      return cuentasActivas(tipo)[0] || null;
+    }
+
+    // Efectivo: base dejada en el último cierre (lo que queda físicamente en caja).
+    // Banco: saldo inicial + transferencias y datáfono de los cierres.
+    // En ambos casos se suman los movimientos manuales.
+    function saldoCuenta(c) {
+      let saldo = Number(c.saldoInicial || 0);
+      const auto = cuentaAuto(c.tipo);
+      if (auto && auto.id === c.id) {
+        if (c.tipo === 'efectivo') {
+          const ult = ultimoCierreConBase();
+          if (ult) saldo = Number(ult.baseDejada);
+        } else {
+          state.cashierCloses.forEach(x => { saldo += Number(x.transferBank || 0) + Number(x.cardPos || 0); });
+        }
+      }
+      state.movimientosCuentas.filter(m => m.cuentaId === c.id).forEach(m => {
+        saldo += m.tipo === 'ingreso' ? Number(m.monto) : -Number(m.monto);
+      });
+      return saldo;
+    }
+
+    function renderCuentasAjustes() {
+      return `
+        <div class="bg-white rounded-2xl border p-5 space-y-4">
+          <h3 class="font-bold text-[#0F2557]">🏦 Cuentas (efectivo, bancos, billeteras)</h3>
+          <p class="text-xs text-slate-500">La primera cuenta activa de tipo Efectivo recibe la base de caja de cada cierre. La primera de tipo Banco recibe transferencias y datáfono de los cierres.</p>
+          ${state.cuentas.map(c => `
+            <div class="border rounded-xl p-3 grid grid-cols-1 sm:grid-cols-6 gap-2 items-center text-sm ${c.activa ? '' : 'opacity-50'}">
+              <input id="cta-n-${c.id}" value="${c.nombre}" class="sm:col-span-2 border rounded-lg p-2" />
+              <select id="cta-t-${c.id}" class="border rounded-lg p-2">
+                <option value="efectivo" ${c.tipo === 'efectivo' ? 'selected' : ''}>Efectivo</option>
+                <option value="banco" ${c.tipo === 'banco' ? 'selected' : ''}>Banco</option>
+              </select>
+              <input id="cta-s-${c.id}" type="number" value="${c.saldoInicial}" title="Saldo inicial" class="border rounded-lg p-2" />
+              <button onclick="guardarCuenta('${c.id}')" class="px-2 py-2 rounded-lg bg-sky-600 text-white text-xs font-semibold">Guardar</button>
+              <div class="flex gap-2">
+                <button onclick="toggleCuenta('${c.id}')" class="px-2 py-2 rounded-lg ${c.activa ? 'bg-amber-500' : 'bg-emerald-600'} text-white text-xs font-semibold">${c.activa ? 'Desactivar' : 'Activar'}</button>
+                <button onclick="quitarCuenta('${c.id}')" class="text-rose-600 text-xs font-bold">Quitar</button>
+              </div>
+            </div>`).join('')}
+          <div class="border-t pt-4 grid grid-cols-1 sm:grid-cols-6 gap-2 items-center text-sm">
+            <input id="new-cta-n" placeholder="Nombre (ej. Nequi)" class="sm:col-span-2 border rounded-lg p-2" />
+            <select id="new-cta-t" class="border rounded-lg p-2">
+              <option value="efectivo">Efectivo</option>
+              <option value="banco">Banco</option>
+            </select>
+            <input id="new-cta-s" type="number" placeholder="Saldo inicial" class="border rounded-lg p-2" />
+            <button onclick="agregarCuenta()" class="sm:col-span-2 px-3 py-2 rounded-lg bg-[#0F2557] text-white text-xs font-semibold">+ Agregar cuenta</button>
+          </div>
+        </div>`;
+    }
+
+    function guardarCuenta(id) {
+      const c = state.cuentas.find(x => x.id === id);
+      if (!c) return;
+      const nombre = document.getElementById(`cta-n-${id}`).value.trim();
+      const tipo = document.getElementById(`cta-t-${id}`).value;
+      const saldo = Number(document.getElementById(`cta-s-${id}`).value) || 0;
+      if (!nombre) { showToast('La cuenta necesita un nombre.', 'error'); return; }
+      if (nombre !== c.nombre || tipo !== c.tipo || saldo !== Number(c.saldoInicial)) {
+        auditar('cambio_cuenta', `${c.nombre} (${c.tipo}) saldo inicial ${fmtCOP(c.saldoInicial)}`, `${nombre} (${tipo}) saldo inicial ${fmtCOP(saldo)}`, 'Edición de cuenta');
+      }
+      Object.assign(c, { nombre, tipo, saldoInicial: saldo });
+      saveState();
+      showToast('Cuenta actualizada', 'success');
+      render();
+    }
+
+    function toggleCuenta(id) {
+      const c = state.cuentas.find(x => x.id === id);
+      if (!c) return;
+      c.activa = !c.activa;
+      auditar('cambio_cuenta', `${c.nombre} activa=${!c.activa}`, `${c.nombre} activa=${c.activa}`, c.activa ? 'Activada' : 'Desactivada');
+      saveState();
+      render();
+    }
+
+    // Si la cuenta tiene movimientos, se desactiva en lugar de borrarla, para no perder historial
+    function quitarCuenta(id) {
+      const c = state.cuentas.find(x => x.id === id);
+      if (!c) return;
+      const tieneMovs = state.movimientosCuentas.some(m => m.cuentaId === id);
+      if (tieneMovs) {
+        c.activa = false;
+        auditar('cambio_cuenta', `${c.nombre} activa=true`, `${c.nombre} activa=false`, 'Desactivada: tiene movimientos');
+        showToast('La cuenta tiene movimientos, se desactivó en lugar de borrarse.', 'warning');
+      } else {
+        state.cuentas = state.cuentas.filter(x => x.id !== id);
+        auditar('cambio_cuenta', `${c.nombre} (${c.tipo})`, 'eliminada', 'Cuenta eliminada sin movimientos');
+        showToast('Cuenta eliminada', 'info');
+      }
+      saveState();
+      render();
+    }
+
+    function agregarCuenta() {
+      const nombre = document.getElementById('new-cta-n').value.trim();
+      const tipo = document.getElementById('new-cta-t').value;
+      const saldo = Number(document.getElementById('new-cta-s').value) || 0;
+      if (!nombre) { showToast('Escribe el nombre de la cuenta.', 'error'); return; }
+      if (state.cuentas.some(c => c.nombre.toLowerCase() === nombre.toLowerCase())) { showToast('Ya existe una cuenta con ese nombre.', 'error'); return; }
+      state.cuentas.push({ id: 'cta_' + uid(), nombre, tipo, saldoInicial: saldo, activa: true });
+      auditar('cambio_cuenta', '', `${nombre} (${tipo}) saldo inicial ${fmtCOP(saldo)}`, 'Cuenta nueva');
+      saveState();
+      showToast('Cuenta agregada', 'success');
+      render();
+    }
+
+    function openMovimientoCuenta() {
+      const cuentas = cuentasActivas();
+      if (!cuentas.length) { showToast('Primero agrega una cuenta en Ajustes.', 'error'); return; }
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex justify-between items-center border-b pb-3">
+            <h3 class="font-bold text-lg text-[#0F2557]">Movimiento manual</h3>
+            <button onclick="closeModal()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <select id="mc-cuenta" class="border rounded-xl p-2.5">${cuentas.map(c => `<option value="${c.id}">${c.nombre}</option>`).join('')}</select>
+            <select id="mc-tipo" class="border rounded-xl p-2.5"><option value="ingreso">Ingreso</option><option value="egreso">Egreso (retiro, pago)</option></select>
+            <input id="mc-monto" type="number" min="0" placeholder="Monto" class="border rounded-xl p-2.5" />
+            <input id="mc-concepto" placeholder="Concepto" class="border rounded-xl p-2.5" />
+          </div>
+          <div class="flex justify-end gap-2">
+            <button onclick="closeModal()" class="px-4 py-2 border rounded-xl text-sm">Cancelar</button>
+            <button onclick="guardarMovimientoCuenta()" class="px-5 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar</button>
+          </div>
+        </div>`);
+    }
+
+    function guardarMovimientoCuenta() {
+      const monto = Number(document.getElementById('mc-monto').value);
+      const concepto = document.getElementById('mc-concepto').value.trim();
+      if (!monto || monto <= 0 || !concepto) { showToast('Escribe el concepto y un monto válido.', 'error'); return; }
+      const cuenta = state.cuentas.find(c => c.id === document.getElementById('mc-cuenta').value);
+      const tipo = document.getElementById('mc-tipo').value;
+      state.movimientosCuentas.unshift({ id: uid(), cuentaId: cuenta.id, tipo, monto, concepto, fecha: todayStr(), usuario_id: getCurrentUser().id });
+      auditar('movimiento_cuenta', '', `${cuenta.nombre}: ${tipo} ${fmtCOP(monto)}`, concepto);
+      saveState();
+      closeModal();
+      showToast('Movimiento registrado', 'success');
+      render();
+    }
+
+    // =========================================================================
+    // FINANZAS (solo Admin): cuentas, facturas, gastos fijos, gastos de caja menor
+    // =========================================================================
+    function renderFinanzas(user) {
+      const cuentas = cuentasActivas();
+      const totalFact = state.invoices.reduce((s, f) => s + Number(f.value || 0), 0);
+      const fijos = state.accounting.filter(a => a.category === 'Gastos fijos');
+      const totalFijos = fijos.reduce((s, f) => s + Number(f.value || 0), 0);
+      const cajaMenor = [];
+      state.cashierCloses.forEach((c, ci) => (c.gastos || []).forEach((g, gi) => cajaMenor.push({ ...g, cIdx: ci, gIdx: gi, cierreFecha: c.date, cierreBy: c.by })));
+      const totalCaja = cajaMenor.reduce((s, g) => s + Number(g.monto || 0), 0);
+
+      return `
+        <div class="space-y-6">
+          <div>
+            <h2 class="text-2xl font-bold text-slate-900">Finanzas</h2>
+            <p class="text-sm text-slate-500">Cuentas, facturas, gastos fijos y gastos de caja menor en un solo lugar</p>
+          </div>
+
+          <div class="bg-white rounded-2xl border p-5 space-y-4">
+            <div class="flex justify-between items-center">
+              <h3 class="font-bold text-[#0F2557]">🏦 Cuentas</h3>
+              <button onclick="openMovimientoCuenta()" class="px-3 py-1.5 rounded-xl bg-[#0F2557] text-white text-xs font-semibold">+ Movimiento manual</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              ${cuentas.length === 0 ? '<p class="text-xs text-slate-400">No hay cuentas activas. Agrégalas en Ajustes.</p>' : ''}
+              ${cuentas.map(c => `
+                <div class="border rounded-xl p-4">
+                  <div class="text-xs text-slate-500 uppercase font-semibold">${c.nombre} · ${c.tipo}</div>
+                  <div class="text-2xl font-extrabold text-[#0F2557] mt-1">${fmtCOP(saldoCuenta(c))}</div>
+                </div>`).join('')}
+            </div>
+            <p class="text-xs text-slate-500">Efectivo: base dejada en el último cierre más movimientos manuales. Banco: saldo inicial, más transferencias y datáfono de los cierres, más movimientos manuales.</p>
+            ${state.movimientosCuentas.length ? `
+              <div class="divide-y border rounded-xl text-sm">
+                ${state.movimientosCuentas.slice(0, 8).map(m => {
+                  const c = state.cuentas.find(x => x.id === m.cuentaId);
+                  return `<div class="px-3 py-2 flex justify-between gap-3"><span>${m.fecha} · ${c?.nombre || '—'} · ${m.concepto}</span><span class="${m.tipo === 'ingreso' ? 'text-emerald-700' : 'text-rose-600'} font-semibold">${m.tipo === 'ingreso' ? '+' : '−'}${fmtCOP(m.monto)}</span></div>`;
+                }).join('')}
+              </div>` : ''}
+          </div>
+
+          <div class="bg-white rounded-2xl border overflow-hidden">
+            <div class="px-5 py-3 border-b flex justify-between items-center">
+              <h3 class="font-bold text-sm">📑 Facturas</h3>
+              <span class="text-sm">Total: <strong class="text-[#0F2557]">${fmtCOP(totalFact)}</strong></span>
+            </div>
+            <div class="divide-y">
+              ${state.invoices.length === 0 ? '<p class="p-4 text-xs text-slate-400">No hay facturas.</p>' : ''}
+              ${state.invoices.map(f => `
+                <div class="px-5 py-3 flex justify-between items-center gap-3 text-sm">
+                  <div>
+                    <div class="font-semibold">${f.supplier}</div>
+                    <div class="text-xs text-slate-500">${f.date} · ${f.paymentMethod} · ${f.confirmed ? 'Confirmada' : 'Pendiente'}</div>
+                  </div>
+                  <div class="flex items-center gap-3">
+                    <span class="font-bold">${fmtCOP(f.value)}</span>
+                    <button onclick="openEditFacturaModal('${f.id}')" class="text-sky-600 text-xs font-bold">Editar</button>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border overflow-hidden">
+            <div class="px-5 py-3 border-b flex justify-between items-center">
+              <h3 class="font-bold text-sm">🧾 Gastos fijos</h3>
+              <div class="flex items-center gap-3">
+                <span class="text-sm">Total: <strong class="text-[#0F2557]">${fmtCOP(totalFijos)}</strong></span>
+                <button onclick="openFijoModal()" class="px-3 py-1.5 rounded-xl bg-[#0F2557] text-white text-xs font-semibold">+ Gasto fijo</button>
+              </div>
+            </div>
+            <div class="divide-y">
+              ${fijos.length === 0 ? '<p class="p-4 text-xs text-slate-400">No hay gastos fijos registrados.</p>' : ''}
+              ${fijos.map(f => `
+                <div class="px-5 py-3 flex justify-between items-center gap-3 text-sm">
+                  <div>
+                    <div class="font-semibold">${f.desc}</div>
+                    <div class="text-xs text-slate-500">${f.date} · ${f.subcat}</div>
+                  </div>
+                  <div class="flex items-center gap-3">
+                    <span class="font-bold">${fmtCOP(f.value)}</span>
+                    <button onclick="openFijoModal('${f.id}')" class="text-sky-600 text-xs font-bold">Editar</button>
+                    <button onclick="quitarGastoFijo('${f.id}')" class="text-rose-600 text-xs font-bold">Quitar</button>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border overflow-hidden">
+            <div class="px-5 py-3 border-b flex justify-between items-center">
+              <h3 class="font-bold text-sm">💵 Gastos de caja menor (de los cierres)</h3>
+              <span class="text-sm">Total: <strong class="text-[#0F2557]">${fmtCOP(totalCaja)}</strong></span>
+            </div>
+            <div class="divide-y">
+              ${cajaMenor.length === 0 ? '<p class="p-4 text-xs text-slate-400">No hay gastos de caja menor guardados en los cierres.</p>' : ''}
+              ${cajaMenor.map(g => `
+                <div class="px-5 py-3 flex justify-between items-center gap-3 text-sm">
+                  <div>
+                    <div class="font-semibold">${g.concepto}</div>
+                    <div class="text-xs text-slate-500">Cierre ${g.cierreFecha} (${g.cierreBy}) · ${g.categoria} · ${g.metodo}${g.nota ? ' · ' + g.nota : ''}</div>
+                  </div>
+                  <div class="flex items-center gap-3">
+                    <span class="font-bold">${fmtCOP(g.monto)}</span>
+                    ${user.role === 'Admin' ? `
+                      <button onclick="openEditGastoCaja(${g.cIdx}, ${g.gIdx})" class="text-sky-600 text-xs font-bold">Editar</button>
+                      <button onclick="quitarGastoCaja(${g.cIdx}, ${g.gIdx})" class="text-rose-600 text-xs font-bold">Quitar</button>` : ''}
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function openFijoModal(id = null) {
+      const f = id ? state.accounting.find(x => x.id === id) : null;
+      const subs = state.settings.fixedExpensesCategories || [];
+      openModal(`
+        <div class="p-6 space-y-3">
+          <div class="flex justify-between items-center border-b pb-3">
+            <h3 class="font-bold text-lg text-[#0F2557]">${f ? 'Editar gasto fijo' : 'Nuevo gasto fijo'}</h3>
+            <button onclick="closeModal()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <input id="gf-desc" value="${f ? f.desc : ''}" placeholder="Descripción" class="w-full border rounded-xl p-2.5 text-sm" />
+          <div class="grid grid-cols-2 gap-3">
+            <select id="gf-sub" class="border rounded-xl p-2.5 text-sm">${subs.map(s => `<option ${f && f.subcat === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+            <input id="gf-val" type="number" min="0" value="${f ? f.value : ''}" placeholder="Valor" class="border rounded-xl p-2.5 text-sm" />
+          </div>
+          ${f ? `<input id="gf-motivo" placeholder="Motivo del cambio (obligatorio)" class="w-full border rounded-xl p-2.5 text-sm" />` : ''}
+          <div class="flex justify-end gap-2">
+            <button onclick="closeModal()" class="px-4 py-2 border rounded-xl text-sm">Cancelar</button>
+            <button onclick="guardarGastoFijo('${id || ''}')" class="px-5 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar</button>
+          </div>
+        </div>`);
+    }
+
+    function guardarGastoFijo(id) {
+      const desc = document.getElementById('gf-desc').value.trim();
+      const subcat = document.getElementById('gf-sub').value;
+      const value = Number(document.getElementById('gf-val').value);
+      if (!desc || !value) { showToast('Descripción y valor son obligatorios.', 'error'); return; }
+      if (id) {
+        const f = state.accounting.find(x => x.id === id);
+        const motivo = document.getElementById('gf-motivo').value.trim();
+        if (!motivo) { showToast('Escribe el motivo del cambio.', 'error'); return; }
+        auditar('edicion_gasto_fijo', `${f.desc} ${fmtCOP(f.value)}`, `${desc} ${fmtCOP(value)}`, motivo);
+        Object.assign(f, { desc, subcat, value });
+      } else {
+        state.accounting.unshift({ id: uid(), date: todayStr(), desc, category: 'Gastos fijos', subcat, value, applies4x1000: false });
+        auditar('alta_gasto_fijo', '', `${desc} ${fmtCOP(value)}`, 'Nuevo gasto fijo');
+      }
+      saveState();
+      closeModal();
+      showToast('Gasto fijo guardado', 'success');
+      render();
+    }
+
+    function quitarGastoFijo(id) {
+      const f = state.accounting.find(x => x.id === id);
+      if (!f) return;
+      auditar('anulacion_gasto_fijo', `${f.desc} ${fmtCOP(f.value)}`, 'eliminado', 'Eliminado desde Finanzas');
+      state.accounting = state.accounting.filter(x => x.id !== id);
+      saveState();
+      render();
+    }
+
+    function openEditGastoCaja(cIdx, gIdx) {
+      const g = state.cashierCloses[cIdx]?.gastos?.[gIdx];
+      if (!g) return;
+      openModal(`
+        <div class="p-6 space-y-3">
+          <div class="flex justify-between items-center border-b pb-3">
+            <h3 class="font-bold text-lg text-[#0F2557]">Editar gasto de caja menor</h3>
+            <button onclick="closeModal()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <input id="eg-concepto" value="${g.concepto}" placeholder="Concepto" class="w-full border rounded-xl p-2.5 text-sm" />
+          <div class="grid grid-cols-2 gap-3">
+            <input id="eg-monto" type="number" min="0" value="${g.monto}" class="border rounded-xl p-2.5 text-sm" />
+            ${catSelect('categorias_gasto_caja', 'eg-cat', g.categoria)}
+          </div>
+          <select id="eg-metodo" class="w-full border rounded-xl p-2.5 text-sm">
+            ${['Efectivo caja', 'Transferencia', 'Otro'].map(m => `<option ${g.metodo === m ? 'selected' : ''}>${m}</option>`).join('')}
+          </select>
+          <input id="eg-motivo" placeholder="Motivo del cambio (obligatorio)" class="w-full border rounded-xl p-2.5 text-sm" />
+          <div class="flex justify-end gap-2">
+            <button onclick="closeModal()" class="px-4 py-2 border rounded-xl text-sm">Cancelar</button>
+            <button onclick="guardarGastoCaja(${cIdx}, ${gIdx})" class="px-5 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar</button>
+          </div>
+        </div>`);
+    }
+
+    function guardarGastoCaja(cIdx, gIdx) {
+      const g = state.cashierCloses[cIdx]?.gastos?.[gIdx];
+      if (!g) return;
+      const concepto = document.getElementById('eg-concepto').value.trim();
+      const monto = Number(document.getElementById('eg-monto').value);
+      const categoria = document.getElementById('eg-cat').value;
+      const metodo = document.getElementById('eg-metodo').value;
+      const motivo = document.getElementById('eg-motivo').value.trim();
+      if (!concepto || !monto) { showToast('Concepto y monto son obligatorios.', 'error'); return; }
+      if (concepto === g.concepto && monto === Number(g.monto) && categoria === g.categoria && metodo === g.metodo) { showToast('No hay cambios.', 'info'); return; }
+      if (!motivo) { showToast('Escribe el motivo del cambio.', 'error'); return; }
+      auditar('edicion_gasto_caja_menor', `${g.concepto} ${fmtCOP(g.monto)} ${g.categoria} ${g.metodo}`, `${concepto} ${fmtCOP(monto)} ${categoria} ${metodo}`, motivo);
+      Object.assign(g, { concepto, monto, categoria, metodo });
+      saveState();
+      closeModal();
+      showToast('Gasto actualizado y registrado en auditoría', 'success');
+      render();
+    }
+
+    function quitarGastoCaja(cIdx, gIdx) {
+      const g = state.cashierCloses[cIdx]?.gastos?.[gIdx];
+      if (!g) return;
+      auditar('anulacion_gasto_caja_menor', `${g.concepto} ${fmtCOP(g.monto)}`, 'anulado', 'Anulado desde Finanzas');
+      state.cashierCloses[cIdx].gastos.splice(gIdx, 1);
+      saveState();
+      showToast('Gasto anulado y registrado en auditoría', 'info');
       render();
     }
 
