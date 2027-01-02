@@ -687,6 +687,10 @@
               <p class="text-sm text-slate-500">Total a pagar esta quincena: <strong class="text-[#0F2557]">${fmtCOP(totalPayroll)}</strong></p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
+              <select onchange="changePayrollPeriod('year', this.value)" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium">
+                ${[2026, 2027, 2028].map(y => `<option value="${y}" ${state.payroll.year === y ? 'selected' : ''}>${y}</option>`).join('')}
+              </select>
+              <button onclick="irPeriodoActual()" class="px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold hover:border-[#0F2557]">📅 Hoy</button>
               <select onchange="changePayrollPeriod('month', this.value)" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium">
                 ${monthNames.map((m, i) => `<option value="${i}" ${state.payroll.month === i ? 'selected' : ''}>${m} ${state.payroll.year}</option>`).join('')}
               </select>
@@ -768,6 +772,16 @@
           </div>
         </div>
       `;
+    }
+
+    // Lleva la nómina a la quincena actual según la fecha de Bogotá
+    function irPeriodoActual() {
+      const [y, m, d] = todayStr().split('-').map(Number);
+      state.payroll.year = y;
+      state.payroll.month = m - 1;
+      state.payroll.half = d <= 15 ? 1 : 2;
+      saveState();
+      render();
     }
 
     function changePayrollPeriod(field, val) {
