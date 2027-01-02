@@ -368,7 +368,6 @@
       const totalTip = Number(state.payroll.dailyTips[day] || 0);
       if (totalTip <= 0) return 0;
       const eligible = state.employees.filter(e => {
-        if (e.role === 'Admin') return false;
         const rec = state.payroll.records[e.id]?.[day];
         if (!rec) return false;
         const worked = rec.status === 'full' || rec.status === 'half';
@@ -673,7 +672,7 @@
     function renderNomina() {
       const monthNames = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
       const days = getPayrollDays();
-      const activeEmps = state.employees.filter(e => e.role !== 'Admin' && (state.payroll.half === 1 ? e.activeQ1 : e.activeQ2));
+      const activeEmps = state.employees.filter(e => (state.payroll.half === 1 ? e.activeQ1 : e.activeQ2));
       const totalPayroll = activeEmps.reduce((acc, e) => acc + calcEmployeePayroll(e).neto, 0);
 
       return `
