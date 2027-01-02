@@ -393,7 +393,7 @@
           propinas += calcDailyTipShare(d);
         }
       });
-      const adj = state.payroll.adjustments[emp.id] || { bonus: 0, discount: 0, transport: 0, prestaciones: 0, vacation: 0, loan: 0 };
+      const adj = getAjustes(emp.id);
       const bonus = Number(adj.bonus || 0);
       const discount = Number(adj.discount || 0) + Number(adj.loan || 0);
       const neto = turnos + extras + bonus + propinas + Number(adj.transport || 0) + Number(adj.prestaciones || 0) + Number(adj.vacation || 0) - discount;
@@ -760,6 +760,7 @@
                         <td class="px-3 py-4 text-right text-sm text-slate-700 whitespace-nowrap">${fmtCOP(calc.discount)}</td>
                         <td class="px-3 py-4 text-right text-sm font-extrabold text-slate-900 whitespace-nowrap">${fmtCOP(calc.neto)}</td>
                         <td class="px-4 py-4 text-right whitespace-nowrap">
+                          <button onclick="openAjustesModal('${emp.id}')" class="px-3 py-1.5 rounded-lg border border-slate-300 hover:border-[#0F2557] hover:bg-slate-50 text-xs font-semibold text-slate-700 transition mr-1">Bonos/Descuentos</button>
                           <button onclick="openReceiptModal('${emp.id}')" class="px-3 py-1.5 rounded-lg border border-slate-300 hover:border-[#0F2557] hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">
                             Comprobante
                           </button>
@@ -781,6 +782,75 @@
       state.payroll.month = m - 1;
       state.payroll.half = d <= 15 ? 1 : 2;
       saveState();
+      render();
+    }
+
+    // =========================================================================
+    // BONOS Y DESCUENTOS: se guardan por quincena (año-mes-quincena) y por persona
+    // =========================================================================
+    const AJUSTES_VACIO = { bonus: 0, discount: 0, transport: 0, prestaciones: 0, vacation: 0, loan: 0 };
+
+    function periodoKey() {
+      return `${state.payroll.year}-${state.payroll.month + 1}-${state.payroll.half}`;
+    }
+
+    function getAjustes(empId) {
+      const porPeriodo = (state.payroll.ajustesPeriodo || {})[periodoKey()] || {};
+      return { ...AJUSTES_VACIO, ...(porPeriodo[empId] || {}) };
+    }
+
+    function openAjustesModal(empId) {
+      const emp = state.employees.find(e => e.id === empId);
+      const a = getAjustes(empId);
+      const campos = [['bonus', 'Bonificación'], ['transport', 'Auxilio de transporte'], ['prestaciones', 'Prestaciones'], ['vacation', 'Vacaciones'], ['discount', 'Descuento'], ['loan', 'Préstamo / abono']];
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex justify-between items-center border-b pb-3">
+            <div>
+              <h3 class="font-bold text-lg text-[#0F2557]">Bonos y descuentos — ${emp.name}</h3>
+              <p class="text-xs text-slate-500">${state.payroll.half === 1 ? '1ra quincena (1–15)' : '2da quincena (16–fin de mes)'} · ${state.payroll.month + 1}/${state.payroll.year}. Solo aplica a esta quincena.</p>
+            </div>
+            <button onclick="closeModal()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <div class="grid grid-cols-2 gap-3 text-sm">
+            ${campos.map(([k, l]) => `
+              <div>
+                <label class="text-xs font-semibold text-slate-500">${l} ($)</label>
+                <input id="aj-${k}" type="number" min="0" value="${a[k] || 0}" class="w-full border rounded-xl p-2.5 mt-1" />
+              </div>`).join('')}
+          </div>
+          <input id="aj-motivo" placeholder="Motivo del cambio (obligatorio si cambias un valor)" class="w-full border rounded-xl p-2.5 text-sm" />
+          <div class="flex justify-end gap-2">
+            <button onclick="closeModal()" class="px-4 py-2 border rounded-xl text-sm">Cancelar</button>
+            <button onclick="guardarAjustes('${empId}')" class="px-5 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar</button>
+          </div>
+        </div>`);
+    }
+
+    function guardarAjustes(empId) {
+      const emp = state.employees.find(e => e.id === empId);
+      const campos = Object.keys(AJUSTES_VACIO);
+      const nuevo = {};
+      campos.forEach(k => { nuevo[k] = Number(document.getElementById('aj-' + k).value) || 0; });
+      const anterior = getAjustes(empId);
+      const cambios = campos.filter(k => nuevo[k] !== Number(anterior[k] || 0));
+      const motivo = document.getElementById('aj-motivo').value.trim();
+      if (cambios.length && !motivo) {
+        showToast('Escribe el motivo del cambio.', 'error');
+        return;
+      }
+      if (cambios.length) {
+        auditar('ajuste_nomina',
+          cambios.map(k => `${k} ${fmtCOP(anterior[k] || 0)}`).join(', '),
+          cambios.map(k => `${k} ${fmtCOP(nuevo[k])}`).join(', '),
+          `${emp.name} · ${periodoKey()} · ${motivo}`);
+      }
+      const k = periodoKey();
+      if (!state.payroll.ajustesPeriodo) state.payroll.ajustesPeriodo = {};
+      state.payroll.ajustesPeriodo[k] = { ...(state.payroll.ajustesPeriodo[k] || {}), [empId]: nuevo };
+      saveState();
+      closeModal();
+      showToast('Bonos y descuentos guardados', 'success');
       render();
     }
 
