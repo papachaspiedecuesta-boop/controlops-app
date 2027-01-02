@@ -1934,7 +1934,7 @@
     // 6. CAJERO (CIERRE DE CAJA)
     // =========================================================================
     const DENOMS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50];
-    const PAGO_TIPOS = ['Transferencia Banco', 'Datáfono'];
+    const PAGO_TIPOS = ['Transferencia Banco', 'Datáfono', 'Propina'];
 
     function draftTotals() {
       const d = state.cashDraft;
@@ -1986,14 +1986,6 @@
       const tot = document.getElementById('cc-efectivo-total');
       if (tot) tot.textContent = fmtCOP(draftTotals().efectivo);
       actualizarDifCierre();
-    }
-
-    function setPosTransf(val) {
-      state.cashDraft.posTransf = val;
-      saveState();
-      const t = draftTotals();
-      const dif = document.getElementById('cc-dif-transf');
-      if (dif) dif.textContent = fmtCOP((Number(val) || 0) - (t.tbk + t.tpos));
     }
 
     function setVenta(id, val) {
@@ -2055,13 +2047,12 @@
           <form onsubmit="saveCashierClose(event)" onkeydown="if(event.key==='Enter' && event.target.tagName!=='BUTTON'){event.preventDefault()}" class="bg-white rounded-2xl border p-5 space-y-6">
             <h3 class="font-bold text-[#0F2557]">Registrar cierre de hoy (${todayStr()})</h3>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div><label class="text-xs font-semibold text-slate-500">Venta Total POS</label><input id="cc-pos" type="number" required value="${d.posTotal ?? ''}" oninput="setCampoCierre('posTotal', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /></div>
               <div><label class="text-xs font-semibold text-slate-500">Efectivo según POS</label><input id="cc-cpos" type="number" required value="${d.cashPos ?? ''}" oninput="setCampoCierre('cashPos', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /></div>
-              <div>
-                <label class="text-xs font-semibold text-slate-500">Transferencias según POS</label>
-                <input id="cc-tpos-pos" type="number" value="${posTransfVal}" oninput="setPosTransf(this.value)" class="w-full border rounded-xl p-2.5 mt-1" />
-              </div>
+              <div><label class="text-xs font-semibold text-slate-500">Transferencias según POS</label><input id="cc-tpos-pos" type="number" required value="${d.posTransf ?? ''}" oninput="setCampoCierre('posTransf', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /></div>
+              <div><label class="text-xs font-semibold text-slate-500">Datáfono según POS</label><input id="cc-dpos" type="number" required value="${d.posDatafono ?? ''}" oninput="setCampoCierre('posDatafono', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /></div>
+              <div><label class="text-xs font-semibold text-slate-500">Propina según POS</label><input id="cc-ppos" type="number" required value="${d.posPropina ?? ''}" oninput="setCampoCierre('posPropina', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /><p class="text-[10px] text-slate-400 mt-1">Pon 0 si no hubo propina.</p></div>
             </div>
 
             <div class="space-y-3 border-t pt-5">
@@ -2078,9 +2069,6 @@
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 <div class="bg-slate-50 rounded-xl p-2.5">Transferencias Banco: <strong>${fmtCOP(t.tbk)}</strong></div>
                                 <div class="bg-slate-50 rounded-xl p-2.5">Datáfono: <strong>${fmtCOP(t.datafono)}</strong></div>
-              </div>
-              <div class="text-xs bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-                Diferencia transferencias (según POS − registradas): <strong id="cc-dif-transf" class="text-amber-800">${fmtCOP(difTransf)}</strong>
               </div>
             </div>
 
@@ -2112,33 +2100,24 @@
           </form>
 
           <div class="bg-white rounded-2xl border overflow-hidden">
-            <div class="px-5 py-3 border-b font-bold text-sm">Historial reciente</div>
+            <div class="px-5 py-3 border-b font-bold text-sm">Historial de cierres</div>
             <div class="divide-y">
               ${state.cashierCloses.length === 0 ? '<p class="p-4 text-xs text-slate-400">Aún no hay cierres guardados.</p>' : ''}
-              ${state.cashierCloses.map(c => {
-                const diffCash = c.cashCounted - c.cashPos;
-                const difT = (c.transferPosSegunPos || 0) - ((c.transferBank || 0) + (c.transferPos || 0));
-                return `
-                  <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
+              ${state.cashierCloses.map(c => `
+                <div class="p-4 space-y-2 text-sm">
+                  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <div class="font-bold">${c.date} — ${c.by}</div>
-                      <div class="text-xs text-slate-500">
-                        Venta POS: ${fmtCOP(c.posTotal)} · Transf. Banco: ${fmtCOP(c.transferBank)} · Transf. POS: ${fmtCOP(c.transferPos)} · Datáfono: ${fmtCOP(c.cardPos)} · Efectivo contado: ${fmtCOP(c.cashCounted)} · Unidades vendidas: ${c.unidadesVendidas || 0}
-                      </div>
+                      <div class="font-bold">${c.date} — ${c.by}${c.hora_cierre ? ' · ' + c.hora_cierre : ''}</div>
+                      <div class="text-xs text-slate-500">Venta POS ${fmtCOP(c.posTotal)} · Efectivo contado ${fmtCOP(c.cashCounted)} · Transf. ${fmtCOP(c.transferBank)} · Datáfono ${fmtCOP(c.cardPos)} · Propina ${fmtCOP(c.propinaRegistrada)} · Unidades ${c.unidadesVendidas || 0}</div>
                     </div>
-                    <div class="flex flex-wrap items-center gap-2">
-                      <span class="px-2.5 py-1 rounded-full text-xs font-bold ${diffCash === 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
-                        Dif. Efectivo: ${fmtCOP(diffCash)}
-                      </span>
-                      <span class="px-2.5 py-1 rounded-full text-xs font-bold ${difT === 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">
-                        Dif. Transf.: ${fmtCOP(difT)}
-                      </span>
-                    </div>
-                  </div>`;
-              }).join('')}
+                    ${user.role === 'Admin' ? `<button onclick="openEditCierre('${c.id}')" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold">✏️ Editar (admin)</button>` : ''}
+                  </div>
+                  ${resumenChecks(evaluarCierre(c))}
+                </div>`).join('')}
             </div>
           </div>
         </div>
+
       `;
     }
 
@@ -2184,6 +2163,10 @@
         usuario_id: getCurrentUser().id,
         hora_cierre: nowTimeStr(),
         transferPosSegunPos,
+        datafonoPosSegunPos: Number(d.posDatafono) || 0,
+        propinaPos: Number(d.posPropina) || 0,
+        propinaRegistrada: sumPagosTipo('Propina'),
+        ventaPos: posTotal,
         transferPos: t.tpos,
         transferBank: t.tbk,
         cardPos: t.datafono,
@@ -2198,7 +2181,7 @@
         by: getCurrentUser().name
       });
 
-      state.cashDraft = { pagos: [], denoms: {}, ventas: {}, posTransf: '', gastos: [], baseCierre: '', posTotal: '', cashPos: '' };
+      state.cashDraft = { pagos: [], denoms: {}, ventas: {}, posTransf: '', gastos: [], baseCierre: '', posTotal: '', cashPos: '', posDatafono: '', posPropina: '' };
       saveState();
 
       if (diferenciaCierre !== 0) {
@@ -2657,19 +2640,123 @@
     }
 
     // Validación antes de guardar el cierre
+    // =========================================================================
+    // REVISIÓN DEL CIERRE: compara lo que dice el POS con lo que registró la persona
+    // =========================================================================
+    const CIERRE_CAMPOS = [
+      ['posTotal', 'Venta total POS'],
+      ['cashPos', 'Efectivo según POS'],
+      ['transferPosSegunPos', 'Transferencias según POS'],
+      ['datafonoPosSegunPos', 'Datáfono según POS'],
+      ['propinaPos', 'Propina según POS'],
+      ['transferBank', 'Transferencias registradas'],
+      ['cardPos', 'Datáfono registrado'],
+      ['propinaRegistrada', 'Propina registrada'],
+      ['cashCounted', 'Efectivo contado'],
+      ['baseDejada', 'Base dejada para mañana']
+    ];
+
+    function evaluarCierre(c) {
+      const n = v => Number(v) || 0;
+      const gastosEf = (c.gastos || []).filter(g => g.metodo === 'Efectivo caja').reduce((s, g) => s + n(g.monto), 0);
+      const esperado = n(c.cashPos) - gastosEf;
+      const sumaPos = n(c.cashPos) + n(c.transferPosSegunPos) + n(c.datafonoPosSegunPos);
+      return [
+        { nombre: 'Venta total POS', ok: n(c.posTotal) === sumaPos, detalle: `venta ${fmtCOP(c.posTotal)}, pero efectivo + transferencias + datáfono según POS suman ${fmtCOP(sumaPos)}` },
+        { nombre: 'Efectivo', ok: n(c.cashCounted) === esperado, detalle: `contado ${fmtCOP(c.cashCounted)}, esperado ${fmtCOP(esperado)}${gastosEf ? ` (ya descontados gastos de ${fmtCOP(gastosEf)})` : ''}` },
+        { nombre: 'Transferencias', ok: n(c.transferBank) === n(c.transferPosSegunPos), detalle: `registradas ${fmtCOP(c.transferBank)}, según POS ${fmtCOP(c.transferPosSegunPos)}` },
+        { nombre: 'Datáfono', ok: n(c.cardPos) === n(c.datafonoPosSegunPos), detalle: `registrado ${fmtCOP(c.cardPos)}, según POS ${fmtCOP(c.datafonoPosSegunPos)}` },
+        { nombre: 'Propina', ok: n(c.propinaRegistrada) === n(c.propinaPos), detalle: `registrada ${fmtCOP(c.propinaRegistrada)}, según POS ${fmtCOP(c.propinaPos)}` }
+      ];
+    }
+
+    function resumenChecks(checks) {
+      const malos = checks.filter(x => !x.ok);
+      if (!malos.length) {
+        return `<div class="rounded-xl border-2 border-emerald-400 bg-emerald-50 p-3 text-sm text-emerald-800"><strong>CUADRADO</strong> · todo coincide con el POS</div>`;
+      }
+      return `<div class="rounded-xl border-2 border-rose-400 bg-rose-50 p-3 text-sm text-rose-800"><strong>DESCUADRADO</strong>
+        <ul class="mt-1 list-disc list-inside text-xs space-y-0.5">${malos.map(m => `<li><strong>${m.nombre}:</strong> ${m.detalle}</li>`).join('')}</ul></div>`;
+    }
+
+    function sumPagosTipo(tipo) {
+      return state.cashDraft.pagos.filter(p => p.tipo === tipo).reduce((s, p) => s + Number(p.valor || 0), 0);
+    }
+
     function estadoCierreHtml() {
       const d = state.cashDraft;
-      if (d.cashPos === undefined || d.cashPos === '') {
-        return `<div class="rounded-xl border p-3 text-sm bg-slate-50 text-slate-600">Escribe "Efectivo según POS" para ver si el cierre cuadra.</div>`;
+      const faltan = ['posTotal', 'cashPos', 'posTransf', 'posDatafono', 'posPropina'].some(k => d[k] === undefined || d[k] === '');
+      if (faltan) {
+        return `<div class="rounded-xl border p-3 text-sm bg-slate-50 text-slate-600">Escribe la venta total, efectivo, transferencias, datáfono y propina según POS para revisar el cierre.</div>`;
       }
       const t = draftTotals();
-      const gastosEf = draftGastos().filter(g => g.metodo === 'Efectivo caja').reduce((s, g) => s + Number(g.monto || 0), 0);
-      const esperado = Number(d.cashPos) - gastosEf;
-      const dif = t.efectivo - esperado;
-      if (dif === 0) {
-        return `<div class="rounded-xl border-2 border-emerald-400 bg-emerald-50 p-3 text-sm text-emerald-800"><strong>CUADRADO</strong> · Esperado ${fmtCOP(esperado)} = contado ${fmtCOP(t.efectivo)}</div>`;
-      }
-      return `<div class="rounded-xl border-2 border-rose-400 bg-rose-50 p-3 text-sm text-rose-800"><strong>DESCUADRADO por ${fmtCOP(Math.abs(dif))} (${dif < 0 ? 'faltan' : 'sobran'})</strong> · Esperado ${fmtCOP(esperado)} · Contado ${fmtCOP(t.efectivo)}${gastosEf ? ` · se descontaron gastos de ${fmtCOP(gastosEf)}` : ''}</div>`;
+      return resumenChecks(evaluarCierre({
+        posTotal: d.posTotal,
+        cashPos: d.cashPos,
+        transferPosSegunPos: d.posTransf,
+        datafonoPosSegunPos: d.posDatafono,
+        propinaPos: d.posPropina,
+        transferBank: t.tbk,
+        cardPos: t.datafono,
+        propinaRegistrada: sumPagosTipo('Propina'),
+        cashCounted: t.efectivo,
+        gastos: draftGastos()
+      }));
+    }
+
+    // Solo el administrador puede corregir un cierre ya guardado
+    function openEditCierre(id) {
+      const c = state.cashierCloses.find(x => x.id === id);
+      if (!c) return;
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex justify-between items-center border-b pb-3">
+            <div>
+              <h3 class="font-bold text-lg text-[#0F2557]">Editar cierre del ${c.date}</h3>
+              <p class="text-xs text-slate-500">Cajero: ${c.by}. Cada cambio queda en auditoría.</p>
+            </div>
+            <button onclick="closeModal()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <div class="grid grid-cols-2 gap-3 text-sm">
+            ${CIERRE_CAMPOS.map(([k, l]) => `
+              <div>
+                <label class="text-xs font-semibold text-slate-500">${l}</label>
+                <input id="ec-${k}" type="number" value="${c[k] ?? 0}" class="w-full border rounded-xl p-2.5 mt-1" />
+              </div>`).join('')}
+          </div>
+          <input id="ec-motivo" placeholder="Motivo del cambio (obligatorio)" class="w-full border rounded-xl p-2.5 text-sm" />
+          <div class="flex justify-end gap-2">
+            <button onclick="closeModal()" class="px-4 py-2 border rounded-xl text-sm">Cancelar</button>
+            <button onclick="guardarEdicionCierre('${id}')" class="px-5 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar cambios</button>
+          </div>
+        </div>`);
+    }
+
+    function guardarEdicionCierre(id) {
+      const c = state.cashierCloses.find(x => x.id === id);
+      if (!c) return;
+      const motivo = document.getElementById('ec-motivo').value.trim();
+      const cambios = [];
+      const nuevos = {};
+      CIERRE_CAMPOS.forEach(([k, l]) => {
+        const nuevo = Number(document.getElementById('ec-' + k).value) || 0;
+        if (nuevo !== Number(c[k] || 0)) {
+          cambios.push(`${l}: ${fmtCOP(c[k] || 0)} → ${fmtCOP(nuevo)}`);
+          nuevos[k] = nuevo;
+        }
+      });
+      if (!cambios.length) { showToast('No hay cambios en el cierre.', 'info'); return; }
+      if (!motivo) { showToast('Escribe el motivo del cambio.', 'error'); return; }
+
+      Object.assign(c, nuevos);
+      const gastosEf = (c.gastos || []).filter(g => g.metodo === 'Efectivo caja').reduce((s, g) => s + Number(g.monto || 0), 0);
+      c.efectivoEsperado = Number(c.cashPos || 0) - gastosEf;
+      c.diferenciaCierre = Number(c.cashCounted || 0) - c.efectivoEsperado;
+      auditar('edicion_cierre_caja', `${c.date} · ${c.by}`, cambios.join(' | '), motivo);
+      saveState();
+      closeModal();
+      showToast('Cierre actualizado y registrado en auditoría', 'success');
+      render();
     }
 
     function actualizarDifCierre() {
