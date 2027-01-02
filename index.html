@@ -73,7 +73,20 @@
     };
 
     // Fecha y hora siempre en zona America/Bogota (no depende del reloj del dispositivo en UTC)
-    const todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    // Día de trabajo: empieza a las 3:00 p. m. y termina a las 4:00 a. m. del día siguiente.
+    // Antes de las 3:00 p. m. (hora de Bogotá) todavía cuenta como el día anterior.
+    const INICIO_DIA_HORA = 15;
+    function bogotaAhora() {
+      const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false });
+      const p = Object.fromEntries(f.formatToParts(new Date()).map(x => [x.type, x.value]));
+      return { y: Number(p.year), m: Number(p.month), d: Number(p.day), h: Number(p.hour) % 24 };
+    }
+    const todayStr = () => {
+      const { y, m, d, h } = bogotaAhora();
+      const base = new Date(Date.UTC(y, m - 1, d));
+      if (h < INICIO_DIA_HORA) base.setUTCDate(base.getUTCDate() - 1);
+      return base.toISOString().slice(0, 10);
+    };
     const nowTimeStr = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false });
 
     // Crea una lista de catálogo: pares [id, etiqueta]
@@ -2045,7 +2058,8 @@
 
           ${renderAperturaSection(user)}
           <form onsubmit="saveCashierClose(event)" onkeydown="if(event.key==='Enter' && event.target.tagName!=='BUTTON'){event.preventDefault()}" class="bg-white rounded-2xl border p-5 space-y-6">
-            <h3 class="font-bold text-[#0F2557]">Registrar cierre de hoy (${todayStr()})</h3>
+            <h3 class="font-bold text-[#0F2557]">Registrar cierre del día ${todayStr()}</h3>
+            <p class="text-xs text-slate-500 -mt-3">El día va de 3:00 p. m. a 4:00 a. m., así que un cierre de madrugada cuenta para el día anterior.</p>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div><label class="text-xs font-semibold text-slate-500">Venta Total POS</label><input id="cc-pos" type="number" required value="${d.posTotal ?? ''}" oninput="setCampoCierre('posTotal', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /></div>
@@ -2054,6 +2068,8 @@
               <div><label class="text-xs font-semibold text-slate-500">Datáfono según POS</label><input id="cc-dpos" type="number" required value="${d.posDatafono ?? ''}" oninput="setCampoCierre('posDatafono', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /></div>
               <div><label class="text-xs font-semibold text-slate-500">Propina según POS</label><input id="cc-ppos" type="number" required value="${d.posPropina ?? ''}" oninput="setCampoCierre('posPropina', this.value)" class="w-full border rounded-xl p-2.5 mt-1" /><p class="text-[10px] text-slate-400 mt-1">Pon 0 si no hubo propina.</p></div>
             </div>
+
+            <div id="cc-dif-cierre" class="sticky top-2 z-10 space-y-2">${estadoCierreHtml()}</div>
 
             <div class="space-y-3 border-t pt-5">
               <h4 class="font-bold text-sm text-slate-800">Pagos electrónicos (uno por uno)</h4>
@@ -2091,8 +2107,6 @@
             </div>
 
             ${renderGastosSection()}
-
-            <div id="cc-dif-cierre" class="space-y-2">${estadoCierreHtml()}</div>
 
             <div class="flex justify-end">
               <button type="submit" class="px-5 py-2.5 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">Guardar Cierre de Caja</button>
