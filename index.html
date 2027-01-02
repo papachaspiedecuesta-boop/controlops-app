@@ -125,7 +125,7 @@
       firebaseConfigText: '',
       firebaseConnected: false,
       settings: {
-        businessName: 'ControlOps Restaurante',
+        businessName: 'Papachas Fries',
         reconciliationDays: 3,
         lastReconciliationDate: '2026-12-26',
         orderDays: 'Lunes y Jueves',
@@ -610,10 +610,6 @@
 
     // Registra la entrada al turno al iniciar sesión (sin hora fija: usa la hora real)
     function registerShiftEntry(emp) {
-      if (emp.role === 'Admin') {
-        notice = null;
-        return;
-      }
       const open = state.attendance.find(a => a.empId === emp.id && a.date === todayStr() && !a.checkOut);
       if (open) {
         notice = { type: 'info', msg: `Ya tienes el turno abierto desde las ${open.checkIn}.` };
@@ -1155,7 +1151,7 @@
       const todays = state.attendance.filter(a => a.date === todayStr());
       const openCount = todays.filter(a => !a.checkOut).length;
       const presentIds = new Set(todays.map(a => a.empId));
-      const notMarked = state.employees.filter(e => e.role !== 'Admin' && !presentIds.has(e.id));
+      const notMarked = state.employees.filter(e => !presentIds.has(e.id));
 
       return `
         <div class="space-y-5">
@@ -1165,7 +1161,7 @@
               <p class="text-sm text-slate-500">Cada persona entra al turno al iniciar sesión. Las horas son las reales, así que cada quien puede entrar más temprano o más tarde.</p>
             </div>
             <div class="flex flex-wrap gap-2">
-              ${user.role !== 'Admin' ? `
+              ${true ? `
                 <button onclick="markAttendance('${user.id}')" class="px-5 py-3 rounded-2xl text-white font-bold shadow-md transition ${myRecord ? 'bg-rose-600 hover:bg-rose-700' : 'bg-[#0F2557] hover:bg-blue-950'}">
                   ${myRecord ? '⏹️ Cerrar mi turno' : '▶️ Abrir mi turno'}
                 </button>` : ''}
@@ -1612,6 +1608,7 @@
               <h2 class="text-2xl font-bold text-slate-900">Facturas</h2>
               <p class="text-sm text-slate-500">Cada factura guarda productos, cantidad, valor y si tiene IVA. Al guardarla, las cantidades suben al inventario.</p>
             </div>
+            <button onclick="openInformeFacturas()" class="px-4 py-2 border border-[#0F2557] text-[#0F2557] rounded-xl text-sm font-semibold">📄 Informe del día</button>
             <button onclick="openFacturaForm()" class="px-4 py-2 bg-[#0F2557] text-white rounded-xl text-sm font-semibold">+ Subir Factura</button>
           </div>
           <div class="bg-white rounded-2xl border divide-y">
@@ -1633,6 +1630,79 @@
               </div>`).join('')}
           </div>
         </div>`;
+    }
+
+    // =========================================================================
+    // INFORME DE FACTURAS DIARIAS (para WhatsApp y Gmail)
+    // =========================================================================
+    function escHtml(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function informeFacturasTexto(fecha) {
+      const fechaLegible = fecha.split('-').reverse().join('/');
+      const facts = state.invoices.filter(f => f.date === fecha);
+      if (!facts.length) {
+        return `*Facturas diarias — ${state.settings.businessName}*\nFecha: ${fechaLegible}\n\nNo hay facturas registradas en esta fecha.`;
+      }
+      let total = 0, iva = 0, banco = 0, caja = 0;
+      const bloques = facts.map((f, n) => {
+        let lineas = '   • Sin detalle de productos';
+        if (f.items?.length) {
+          lineas = f.items.map(it => {
+            const base = Number(it.cantidad) * Number(it.valorUnitario);
+            const conIva = it.iva ? base * 0.19 : 0;
+            iva += conIva;
+            return `   • ${it.cantidad} x ${it.nombre} a ${fmtCOP(it.valorUnitario)}${it.iva ? ' (+IVA)' : ''} = ${fmtCOP(base + conIva)}`;
+          }).join('\n');
+        }
+        total += Number(f.value || 0);
+        if (f.paymentMethod === 'Pagada de caja') caja += Number(f.value || 0);
+        else banco += Number(f.value || 0);
+        return `${n + 1}. *${f.supplier}* — ${fmtCOP(f.value)}\n   Pago: ${f.paymentMethod}${f.confirmed ? ' · Confirmada' : ''}\n${lineas}`;
+      });
+      return `*Facturas diarias — ${state.settings.businessName}*\nFecha: ${fechaLegible}\n\n${bloques.join('\n\n')}\n\n*Resumen*\nFacturas: ${facts.length}\nIVA incluido: ${fmtCOP(iva)}\nPagadas de caja: ${fmtCOP(caja)}\nPagadas por banco: ${fmtCOP(banco)}\n*TOTAL DEL DÍA: ${fmtCOP(total)}*`;
+    }
+
+    function openInformeFacturas() {
+      const fecha = todayStr();
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex justify-between items-center border-b pb-3">
+            <h3 class="font-bold text-lg text-[#0F2557]">Informe de facturas diarias</h3>
+            <button onclick="closeModal()" class="text-2xl text-slate-400">×</button>
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-500">Fecha del informe</label>
+            <input id="inf-fecha" type="date" value="${fecha}" oninput="actualizarInforme()" class="border rounded-xl p-2.5 text-sm mt-1" />
+          </div>
+          <pre id="inf-texto" class="whitespace-pre-wrap text-sm bg-slate-50 border rounded-xl p-4 max-h-80 overflow-y-auto"></pre>
+          <div class="flex flex-wrap justify-end gap-2">
+            <button onclick="copiarInforme()" class="px-4 py-2 border rounded-xl text-sm font-semibold">📋 Copiar</button>
+            <a id="inf-wa" target="_blank" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold">📲 WhatsApp</a>
+            <a id="inf-gmail" target="_blank" class="px-4 py-2 rounded-xl bg-[#0F2557] text-white text-sm font-semibold">✉️ Gmail</a>
+          </div>
+        </div>`);
+      actualizarInforme();
+    }
+
+    function actualizarInforme() {
+      const fecha = document.getElementById('inf-fecha').value || todayStr();
+      const texto = informeFacturasTexto(fecha);
+      const fechaLegible = fecha.split('-').reverse().join('/');
+      document.getElementById('inf-texto').textContent = texto.replace(/\*/g, '');
+      document.getElementById('inf-wa').href = `https://wa.me/?text=${encodeURIComponent(texto)}`;
+      document.getElementById('inf-gmail').href = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent('Facturas diarias ' + fechaLegible)}&body=${encodeURIComponent(texto)}`;
+      window._informeTexto = texto;
+    }
+
+    function copiarInforme() {
+      const txt = window._informeTexto || '';
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => showToast('Informe copiado', 'success')).catch(() => showToast('No se pudo copiar', 'error'));
+      } else {
+        showToast('Tu navegador no permite copiar directo', 'error');
+      }
     }
 
     function confirmInvoice(id) {
@@ -3581,7 +3651,7 @@
 
     registerShiftEntry = function (emp) {
       notice = null;
-      if (emp.role !== 'Admin') crearTurno(emp, `${emp.id}_${todayStr()}`);
+      crearTurno(emp, `${emp.id}_${todayStr()}`);
     };
 
     markAttendance = function (empId) {
